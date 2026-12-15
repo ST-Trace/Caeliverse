@@ -8,10 +8,11 @@
 |---|---|---|
 | Q1 | **WebGPU 绑定选哪个** | Dawn（Chromium 官方，C++ API，构建较重，三平台支持成熟）或 wgpu-native（Rust 实现，C 头文件，更轻，与 Rust WebGPU 生态一致）。影响 `thirdparty/` 引入方式和 RHI 封装。 |
 | Q2 | **macOS 的 Metal 路线** | 先不写原生 Metal，只走 MoltenVK（Vulkan → Metal）；或同时做原生 Metal（NSView/CAMetalLayer）。当前倾向先靠 MoltenVK，与用户“metal 可以先不写”一致。 |
-| Q3 | **Linux 后端范围** | 只做 X11，或 X11 + Wayland 都做（Wayland 需 text-input-v3 处理 IME，复杂度更高）。Wayland 是主流桌面默认会话，建议至少排期。 |
+| Q3 | ~~**Linux 后端范围**~~ | **已确定**：Wayland 必须支持，同时兼容 X11（X Window）；运行时按会话选择后端。详见 `docs/Target.md` §3.3。不再作为待决项。 |
 | Q4 | **平台优先顺序** | 下一步先补哪个后端：macOS、Linux、还是 Android（需要先安装 NDK/JDK）。 |
 | Q5 | **iOS 是否需要** | 当前只讨论了 macOS 与 Android；若引擎目标是移动端，iOS 的 Cocoa Touch/Metal 需要单独设计。 |
 | Q6 | **独立仓库时机** | 目前决定不拆；后续若其他项目复用、出现外部贡献者或 CI 需要解耦，再从子目录拆出（`git subtree split`）。需确认是否有时间点或触发条件。 |
+| Q7 | **Android 入口 Activity 默认选哪个** | 均非 NDK 强制要求，壳可插拔：自写标准 `Activity` + `SurfaceView` + JNI（零 AndroidX、IME 完全可控）、系统 `NativeActivity`（纯 NDK、IME 弱）、Jetpack `GameActivity`（官方推荐、内置 `GameTextInput`）。需定默认外壳及是否在 CMake/Gradle 暴露切换开关。 |
 
 已确定的约定（详见 `docs/Conventions.md`）：
 

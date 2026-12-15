@@ -26,7 +26,9 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
-# 第三方依赖统一放在 thirdparty/ 下 (当前为空)
+# 第三方依赖统一放在 thirdparty/ 下, 由 thirdparty/CMakeLists.txt 统一配置
+# 自写 CMake 模块 (例如优先复用 zlib-ng 的 FindZLIB.cmake) 放在 cmake/
+list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 option(CAELIVERSE_BUILD_EXAMPLES "Build Caeliverse example programs" ON)
 option(CAELIVERSE_BUILD_TESTS "Build Caeliverse tests" ON)
@@ -35,4 +37,5 @@ if(CAELIVERSE_BUILD_TESTS)
     enable_testing()
 endif()
 
+add_subdirectory(thirdparty)
 add_subdirectory(CaeliverseBase)

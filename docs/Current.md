@@ -6,9 +6,9 @@
 
 ### 1.1 项目骨架与仓库
 
-- 根 `CMakeLists.txt`：项目 `Caeliverse` 0.1.0，C++26；MSVC 加 `/std:c++latest`、`/utf-8`，其他编译器设 `CMAKE_CXX_STANDARD 26`；统一输出目录；选项 `CAELIVERSE_BUILD_EXAMPLES`、`CAELIVERSE_BUILD_TESTS`；`add_subdirectory(CaeliverseBase)`。
+- 根 `CMakeLists.txt`：项目 `Caeliverse` 0.1.0，C++26；MSVC 加 `/std:c++latest`、`/utf-8`，其他编译器设 `CMAKE_CXX_STANDARD 26`；统一输出目录；选项 `CAELIVERSE_BUILD_EXAMPLES`、`CAELIVERSE_BUILD_TESTS`；`list(PREPEND CMAKE_MODULE_PATH cmake)` 后依次 `add_subdirectory(thirdparty)`、`add_subdirectory(CaeliverseBase)`。
 - `CMakePresets.json`：`msvc-x64`（Visual Studio 18 2026 生成器，`v145` 工具集）+ `msvc-x64-debug` / `msvc-x64-release` 构建预设。
-- 目录占位：`thirdparty/.gitkeep`、`cmake/.gitkeep`。
+- `cmake/FindZLIB.cmake`：优先复用 `thirdparty/zlib-ng` 提供的 `ZLIB::ZLIB`，避免查找系统 zlib。
 - `.gitignore`：补充了 `build/`、`.workbuddy/`。
 - `LICENSE` 未改动；`README.md` 重写为英文项目介绍。
 - `origin` 远程使用 SSH：`git@github.com:ST-Trace/Caeliverse.git`；当前版本已提交一次并推送（后续默认不自动提交，仅用户明确要求时提交）。
@@ -67,6 +67,13 @@
 - `CaeliverseBase/tests/win32/window_tests.cpp`：`CaeliverseBaseWindowTests`，使用隐藏窗口 + `PostMessage` 覆盖 10 组用例：非法参数、创建与句柄/非阻塞轮询、键盘（重复/扩展键/小键盘/`VK_PROCESSKEY` 过滤）、文本与代理对、输入开关、鼠标（进入/移动增量/按键/滚轮）、关闭请求与幂等关闭、`SetSize`、全屏切换、移动语义。
 - 已验证：**Debug 与 Release 构建均通过，CTest 全部通过**（重命名后重新验证）。
 - 冒烟：实际启动 `CaeliverseWindowDemo.exe`，窗口正常创建显示，`CloseMainWindow` 触发 `CloseRequested` 后进程正常退出。
+
+### 1.6 第三方依赖
+
+- 9 个依赖以 git submodule（浅克隆，`.gitmodules` 记录 `shallow = true`）引入 `thirdparty/`，固定到稳定 tag：quill v14.1.0、doctest v2.5.3、JoltPhysics v5.7.0、kcp 2.1.1、asio asio-1-39-0、glaze v9.1.0、libpng v1.6.59、libjpeg-turbo 3.2.1、zlib-ng 2.2.5；清单与接入说明见 `thirdparty/README.md`。
+- 根 `CMakeLists.txt` 在 `CaeliverseBase` 之前 `add_subdirectory(thirdparty)`；全部按静态库 / header-only 接入，关闭各库自带测试、示例、工具与安装规则，统一暴露 `Caeliverse::Quill`、`Doctest`、`DoctestMain`、`Jolt`、`Kcp`、`Asio`、`Glaze`、`Zlib`、`Png`、`Jpeg` 别名。
+- 特殊处理：`cmake/FindZLIB.cmake` 让 libpng 复用 zlib-ng 的 `ZLIB::ZLIB`；libjpeg-turbo 因上游禁止 `add_subdirectory()` 改用 `ExternalProject_Add()` 独立构建并按配置导入 `jpeg-static`（仅核心 libjpeg API；TurboJPEG 内嵌自有 zlib，与 zlib-ng 链接会重复符号，故关闭）；Jolt 关闭 GPU compute（DX12/VK/MTL）只保留 CPU compute；asio 手写 INTERFACE target。
+- 已验证：Debug 与 Release 构建均通过（包含全部第三方库与多配置 libjpeg-turbo），CTest 通过；另用临时 smoke 用例编译链接全部 `Caeliverse::*` 依赖通过后已移除。本机未装 NASM，libjpeg-turbo 当前为纯 C 实现。
 
 ## 2. 当前环境
 

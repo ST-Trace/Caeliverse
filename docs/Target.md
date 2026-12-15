@@ -6,7 +6,7 @@
 
 - 自研游戏引擎，目标是在一套统一的 C++ 代码上跨平台运行：桌面端（Windows / macOS / Linux）、移动端（Android，后续可扩展 iOS）以及 Web。
 - 当前阶段只做**基础层**，不包含渲染器、输入映射（Action/按键绑定）、UI 和资源系统。
-- 第三方依赖统一放在根目录 `thirdparty/` 下，目前为空；自写 CMake 模块放 `cmake/`。
+- 第三方依赖统一放在根目录 `thirdparty/` 下，以 git submodule 固定在稳定 release tag，由 `thirdparty/CMakeLists.txt` 统一接入（清单与 target 见 `thirdparty/README.md`）；自写 CMake 模块放 `cmake/`。
 
 ## 2. 技术基线
 
@@ -20,8 +20,8 @@
 Caeliverse/
 ├── CMakeLists.txt            # 根项目
 ├── CMakePresets.json         # msvc-x64 配置/构建预设
-├── cmake/                    # 自写 CMake 模块（预留）
-├── thirdparty/               # 第三方依赖（预留，当前为空）
+├── cmake/                    # 自写 CMake 模块（FindZLIB.cmake 等）
+├── thirdparty/               # 第三方依赖 git submodule + CMakeLists.txt（见 thirdparty/README.md）
 ├── docs/                     # 目标 / 进度 / 问题 / 规范 / 移植设计
 └── CaeliverseBase/           # 跨平台基础层子项目
     ├── CMakeLists.txt
@@ -75,10 +75,20 @@ Caeliverse/
 - 平台 `#ifdef` 只允许出现在 RHI 的 surface 适配函数里，不允许进入游戏层代码。
 - 移动端只有一个全屏窗口（忽略尺寸、装饰、可缩放），但桌面端事件语义必须完整，重点在桌面事件。
 
+### 3.3 Linux 后端目标（Wayland 必须，兼容 X11）
+
+- **Wayland 必须支持**，作为现代 Linux 桌面（GNOME/KDE 等）的默认主会话；**同时兼容 X11（X Window）**，两个后端共用同一套公共 API 与事件语义。
+- 运行时按 `XDG_SESSION_TYPE`（或 `WAYLAND_DISPLAY` / `DISPLAY` 可用性）选择后端，不要求用户改代码；游戏层不出现任何后端 `#ifdef`。同一目标 `CaeliverseBase` 内按 `src/platform/linux/wayland/` 与 `src/platform/linux/x11/` 分目录实现。
+- **Wayland 后端**：xdg-shell（窗口创建、全屏/最大化/最小化、配置与尺寸变更）；`wl_seat` 处理指针/键盘/触摸；`text-input-v3`（及 input-method）处理 IME 预编辑/提交/光标矩形；读取 `wl_output` 的 scale 及 `wp_fractional_scale_v1`（分数缩放）计算逻辑/物理尺寸；窗口装饰通过 xdg-decoration 或客户端自绘（默认服务端装饰优先）。
+- **X11 后端**：Xlib 或 xcb；EWMH/ICCCM 处理全屏/最大化/状态与 `_NET_WM_SYNC_REQUEST`；XKB 提供物理键码与修饰键；XIM 处理 IME。
+- 原生句柄：Wayland 为 `wl_display*` + `wl_surface*`；X11 为 `Display*` + `Window`(XID)。渲染侧分别对应 Vulkan `VkWaylandSurfaceCreateInfoKHR` / `VkXlibSurfaceCreateInfoKHR`（或 `VkXcbSurfaceCreateInfoKHR`）、OpenGL EGL（Wayland）/ GLX 或 EGL（X11）、WebGPU 的 Wayland/Xlib surface source。
+- 降级：Wayland 后端未覆盖或运行在 XWayland 下时，可回落到 X11 后端（通过 `DISPLAY` 连接 XWayland），但 XWayland 仅作兜底，不作为替代 Wayland 的方案。
+
 ## 4. Android APK 导出目标
 
-- 外壳推荐 Jetpack **GameActivity**，配合 Gradle `externalNativeBuild` 调 CMake/NDK 编译；`CaeliverseBase` 作为静态库链接进 `libmain.so` 打进 APK。
-- 目录约定：`platform/android/` 放 Gradle 工程与 `AndroidManifest.xml`；`CaeliverseBase/src/platform/android/` 放 `ALooper` 非阻塞轮询、`APP_CMD_*` 生命周期映射、`AInputEvent` 与 IME `InputConnection` 桥接。
+- **基本事实**：NDK/CMake 只是编译原生库（`.so`）；APK 还需要 `AndroidManifest.xml`、入口 Activity 壳和 Gradle（或手动 aapt2/签名）打包。**Activity 类型不由 CMake 决定**：入口 Activity 写在 manifest，类来自 app 模块源码或依赖库；CMake 只能选择编译哪份 native glue 源码。
+- **外壳可插拔，Base 不绑定 Activity**：CaeliverseBase Android 后端只暴露原生 surface/生命周期/输入接口，由 app 壳翻译。可选：① 自写标准 `Activity` + `SurfaceView` + JNI（零 AndroidX 依赖，IME 完全可控，类似 SDL）；② 系统 `NativeActivity` + `android_native_app_glue`（纯 NDK、无 Java 代码，但 IME 弱）；③ Jetpack **GameActivity**（`androidx.games:games-activity`，Google 推荐给新 C++ 游戏，内置 `GameTextInput`，非强制）。默认选型待定。
+- 目录约定：`platform/android/` 放 Gradle 工程、manifest 与外壳；`CaeliverseBase/src/platform/android/` 放 `ALooper` 非阻塞轮询、`APP_CMD_*` 生命周期映射、`AInputEvent` 与 IME 桥接；`CaeliverseBase` 作为静态库链接进 `libmain.so` 打进 APK。
 - 生命周期变化映射为跨平台事件：`SurfaceLost` / `SurfaceRestored`（原生表面失效与重建，渲染层据此释放/重建 surface/交换链）。
 - 打包流程：`assembleDebug` → debug APK；配置签名后 `assembleRelease` → APK，`bundleRelease` → AAB。详细设计见 `docs/portability.md`。
 

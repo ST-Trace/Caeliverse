@@ -33,8 +33,8 @@ See [docs/Current.md](docs/Current.md) for the detailed progress list and [docs/
 Caeliverse/
 ├── CMakeLists.txt               # Root project: C++26 toolchain setup and module wiring
 ├── CMakePresets.json            # msvc-x64 configure / debug / release presets
-├── cmake/                       # Project CMake modules (reserved)
-├── thirdparty/                  # Third-party dependencies (currently empty)
+├── cmake/                       # Project CMake modules (FindZLIB.cmake, ...)
+├── thirdparty/                  # Git submodule dependencies + CMake integration
 ├── CaeliverseBase/              # Cross-platform portability layer
 │   ├── API.md                   # Complete module API reference and implementation contract
 │   ├── include/Caeliverse/Base/ # Public headers (no platform types)
@@ -49,10 +49,12 @@ Caeliverse/
 
 Requirements on Windows:
 
+- Git (third-party dependencies are git submodules; run `git submodule update --init --depth 1` after cloning)
 - CMake 4.0 or newer
 - Visual Studio 2026 Build Tools with the v145 toolset (MSVC 14.52) and the "Desktop development with C++" workload
 
 ```bash
+git submodule update --init --depth 1
 cmake --preset msvc-x64
 cmake --build --preset msvc-x64-debug
 ctest --test-dir build/msvc-x64 -C Debug --output-on-failure
@@ -104,9 +106,14 @@ int main() {
 }
 ```
 
+## Third-Party Libraries
+
+Dependencies live under `thirdparty/` as pinned git submodules and are wired into the build by `thirdparty/CMakeLists.txt`: Quill (logging), doctest (unit testing), JoltPhysics (physics), kcp (reliable UDP), Asio (networking), Glaze (JSON), libpng, libjpeg-turbo, and zlib-ng. They are built as static libraries (header-only where applicable) and exposed through `Caeliverse::*` alias targets. See [thirdparty/README.md](thirdparty/README.md) for versions, target names, and integration notes.
+
 ## Documentation
 
 | File | What it covers |
+|---|---|
 |---|---|
 | [docs/Target.md](docs/Target.md) | Project goals, architecture decisions, module boundaries |
 | [docs/Current.md](docs/Current.md) | What is implemented, environment notes, next steps |
@@ -114,6 +121,7 @@ int main() {
 | [docs/Conventions.md](docs/Conventions.md) | Code style, module API documentation rules, git workflow |
 | [docs/portability.md](docs/portability.md) | Platform layout, native handle ↔ graphics API mapping, Android APK export design |
 | [CaeliverseBase/API.md](CaeliverseBase/API.md) | Every public type and function: inputs, returns, purpose, behavior |
+| [thirdparty/README.md](thirdparty/README.md) | Third-party submodules, pinned versions, CMake targets, integration notes |
 
 ## Working with AI Agents
 

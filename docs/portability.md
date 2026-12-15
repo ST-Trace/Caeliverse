@@ -142,10 +142,14 @@ VkSurfaceKHR createVulkanSurface(VkInstance instance, const NativeWindowHandle& 
 
 ### 4.2 Activity 方案
 
-- 推荐：Jetpack **GameActivity**（`androidx.games:games-activity`）。它补齐了软键盘/IME `InputConnection`、文本输入、游戏控制器、生命周期等，适合需要中文输入的游戏引擎。
-- 备选：纯 NDK `NativeActivity` + `android_native_app_glue`（`android:hasCode="false"`，APK 里没有 Java 代码，体积小），但 IME 组合串/软键盘要自己在 JNI 层写 `InputConnection`，成本更高。
+- **基本事实**：NDK/CMake 只负责编译原生 `.so`；APK 仍需要 `AndroidManifest.xml`、入口 Activity 壳和 Gradle 打包。入口 Activity 由 app 模块（Java/Kotlin 或系统内置类 + manifest）决定，**CMake 不能单独决定 Activity 类型**；CMake 只编译原生库，可用 option 决定哪份 native glue 参与编译，壳的切换需在 Gradle 侧（属性 / productFlavor / 条件依赖与 manifest 替换）同步完成。
+- 可选外壳，均非 NDK 强制要求：
+  - **标准 Activity（自写）**：`Activity` + `SurfaceView` + JNI。零 AndroidX 依赖，IME/光标/软键盘完全可控（类似 SDLActivity 的做法），需维护一份 Java/Kotlin 薄壳。
+  - **NativeActivity**：系统内置的标准 Activity（`android.app.NativeActivity`）+ `android_native_app_glue`，`android:hasCode="false"`，纯 NDK、无 Java 代码、体积小；但文本输入/IME 能力弱，组合串与软键盘要自己桥接。
+  - **Jetpack GameActivity**（`androidx.games:games-activity`，AGDK）：Google 推荐给新的 C++ 游戏/应用，是 NativeActivity 的后继者；内置 `GameTextInput`（`InputConnection`）文字输入、SurfaceView、输入事件与生命周期，可回退到 API 19。它不是 NDK 的要求，是需要引入 AndroidX 的可选外壳。
+- 设计原则：`CaeliverseBase` 的 Android 后端不绑定任何 Activity，只暴露原生接口（surface 挂载/卸载、生命周期、输入）由薄壳调用；因此三种外壳可随时切换，默认选型待定（见 `Question.md`）。
 
-以下按“GameActivity 外壳 + NDK 构建最终 `.so`”设计。
+以下按“外壳可插拔（默认候选 GameActivity 或自写标准 Activity）+ NDK 构建最终 `.so`”设计。
 
 ### 4.3 目录结构（计划）
 
