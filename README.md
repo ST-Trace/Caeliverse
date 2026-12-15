@@ -1,2 +1,133 @@
 # Caeliverse
-AI Based GameEngine
+
+**An AI-made game engine, built for AI collaboration.**
+
+Caeliverse is a cross-platform game engine designed from day one for a workflow in which humans and AI agents design, write, review, and evolve the codebase together. Every module is small, documented, and self-contained enough to be understood from its API reference without loading the whole repository into context.
+
+## Design Goals
+
+- **Classic lighting, plus real-time lighting.** Keep the battle-tested offline pipeline — light probes and lightmap baking — while also supporting real-time lighting. Both paths share one scene and renderer architecture.
+- **Mainstream libraries, freely trimmable.** Depend on proven, mainstream graphics and platform libraries (Vulkan, WebGPU, ANGLE, MoltenVK, and friends). Every backend and module is modular so you can include only what a project needs and strip the rest.
+- **Cross-platform by construction.** Windows, macOS, Linux, Android, and the Web are first-class targets. Game code is written once against a platform-neutral API; native handles and platform details stay behind the engine boundary.
+- **Native GPU handles, no hidden renderer lock-in.** The portability layer exposes native window handles for OpenGL, Vulkan, OpenGL ES (via ANGLE), WebGPU, and Metal (planned; MoltenVK as the Vulkan-to-Metal bridge until a native backend exists).
+- **AI-native collaboration.** Conventions and module API docs are treated as part of the source code. An agent should be able to read the docs, edit the right files, and verify with the build and tests using only minimal context.
+
+## Project Status
+
+Early development. The repository currently contains the CMake skeleton and the first module, **CaeliverseBase**.
+
+| Area | Status |
+|---|---|
+| Build system (CMake 4+, C++26 presets) | Done |
+| `CaeliverseBase` public API (Window, Events, IME, NativeWindowHandle) | Done |
+| Win32 backend (Windows) | Implemented and tested |
+| macOS / Linux / Android / Web backends | Planned |
+| Android APK export (GameActivity + Gradle + NDK) | Designed, not implemented |
+| Renderer / RHI (OpenGL, Vulkan, WebGPU, ...) | Not started |
+
+See [docs/Current.md](docs/Current.md) for the detailed progress list and [docs/Question.md](docs/Question.md) for open decisions and known gaps.
+
+## Repository Layout
+
+```text
+Caeliverse/
+├── CMakeLists.txt               # Root project: C++26 toolchain setup and module wiring
+├── CMakePresets.json            # msvc-x64 configure / debug / release presets
+├── cmake/                       # Project CMake modules (reserved)
+├── thirdparty/                  # Third-party dependencies (currently empty)
+├── CaeliverseBase/              # Cross-platform portability layer
+│   ├── API.md                   # Complete module API reference and implementation contract
+│   ├── include/Caeliverse/Base/ # Public headers (no platform types)
+│   ├── src/shared/              # Platform-independent code (UTF conversions)
+│   ├── src/platform/win32/      # Win32 backend
+│   ├── examples/                # CaeliverseWindowDemo
+│   └── tests/                   # Automated tests
+└── docs/                        # Target, current progress, open questions, conventions, portability
+```
+
+## Building
+
+Requirements on Windows:
+
+- CMake 4.0 or newer
+- Visual Studio 2026 Build Tools with the v145 toolset (MSVC 14.52) and the "Desktop development with C++" workload
+
+```bash
+cmake --preset msvc-x64
+cmake --build --preset msvc-x64-debug
+ctest --test-dir build/msvc-x64 -C Debug --output-on-failure
+
+cmake --build --preset msvc-x64-release
+ctest --test-dir build/msvc-x64 -C Release --output-on-failure
+```
+
+CMake options: `CAELIVERSE_BUILD_EXAMPLES` (default `ON`) and `CAELIVERSE_BUILD_TESTS` (default `ON`).
+
+MSVC does not yet expose a `/std:c++26` switch or a CMake `CXX26` dialect mapping, so the root project uses `/std:c++latest` together with `/utf-8` for MSVC and `CMAKE_CXX_STANDARD 26` for other compilers.
+
+## Quick Example
+
+The same code runs on every platform; platform details stay behind the public API.
+
+```cpp
+#include <Caeliverse/Base/Base.hpp>
+
+using namespace Caeliverse::Base;
+
+int main() {
+    auto created = Window::Create({
+        .title = "Caeliverse",
+        .width = 1280,
+        .height = 720,
+    });
+    if (!created) {
+        // created.error().code / message / systemCode
+        return 1;
+    }
+
+    Window window = std::move(*created);
+    NativeWindowHandle native = window.NativeHandle(); // hand to the render layer
+
+    while (window.IsOpen() && !window.ShouldClose()) {
+        Event event;
+        while (window.PollEvent(event)) { // never blocks
+            switch (event.type) {
+            case EventType::CloseRequested: window.Close(); break;
+            case EventType::Resized:        renderer.Resize(event.pixelWidth, event.pixelHeight); break;
+            case EventType::KeyDown:        if (event.key == Key::Escape) window.Close(); break;
+            case EventType::TextInput:      textField.Append(event.text); break; // UTF-8
+            default: break;
+            }
+        }
+        renderFrame();
+    }
+}
+```
+
+## Documentation
+
+| File | What it covers |
+|---|---|
+| [docs/Target.md](docs/Target.md) | Project goals, architecture decisions, module boundaries |
+| [docs/Current.md](docs/Current.md) | What is implemented, environment notes, next steps |
+| [docs/Question.md](docs/Question.md) | Open decisions, unimplemented features, resolved pitfalls |
+| [docs/Conventions.md](docs/Conventions.md) | Code style, module API documentation rules, git workflow |
+| [docs/portability.md](docs/portability.md) | Platform layout, native handle ↔ graphics API mapping, Android APK export design |
+| [CaeliverseBase/API.md](CaeliverseBase/API.md) | Every public type and function: inputs, returns, purpose, behavior |
+
+## Working with AI Agents
+
+1. Read `README.md`, then `docs/Current.md` and `docs/Question.md` to understand the current state.
+2. Before touching a module, read its `API.md` (for the portability layer: `CaeliverseBase/API.md`) and `docs/Conventions.md`.
+3. Follow the naming rules: **PascalCase** for classes and functions, **`_` + camelCase** for private data members.
+4. When changing public API or observable behavior, update the module's `API.md` and the progress docs in the same change.
+5. Build and run the relevant tests before reporting results.
+
+## Repository and Commits
+
+- Remote: `git@github.com:ST-Trace/Caeliverse.git` (SSH)
+- Work is kept in the working tree for review; **do not commit or push on every change** — only when explicitly requested.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).

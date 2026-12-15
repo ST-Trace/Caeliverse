@@ -1,0 +1,89 @@
+# Caeliverse 当前进度
+
+> 最后更新：2026-12-16。对应代码状态以 `git status` / `git log` 为准；当前窗口功能版本已提交一次并推送到 `origin/main`（SSH）。
+
+## 1. 已完成
+
+### 1.1 项目骨架与仓库
+
+- 根 `CMakeLists.txt`：项目 `Caeliverse` 0.1.0，C++26；MSVC 加 `/std:c++latest`、`/utf-8`，其他编译器设 `CMAKE_CXX_STANDARD 26`；统一输出目录；选项 `CAELIVERSE_BUILD_EXAMPLES`、`CAELIVERSE_BUILD_TESTS`；`add_subdirectory(CaeliverseBase)`。
+- `CMakePresets.json`：`msvc-x64`（Visual Studio 18 2026 生成器，`v145` 工具集）+ `msvc-x64-debug` / `msvc-x64-release` 构建预设。
+- 目录占位：`thirdparty/.gitkeep`、`cmake/.gitkeep`。
+- `.gitignore`：补充了 `build/`、`.workbuddy/`。
+- `LICENSE` 未改动；`README.md` 重写为英文项目介绍。
+- `origin` 远程使用 SSH：`git@github.com:ST-Trace/Caeliverse.git`；当前版本已提交一次并推送（后续默认不自动提交，仅用户明确要求时提交）。
+
+### 1.2 CaeliverseBase 公共 API
+
+位置 `CaeliverseBase/include/Caeliverse/Base/`，全部为纯 C++ 头文件，无平台类型；完整权威文档见 `CaeliverseBase/API.md`：
+
+| 文件 | 内容 |
+|---|---|
+| `Base.hpp` | 汇总入口，包含 `Error.hpp`、`NativeHandle.hpp`、`Event.hpp`、`Window.hpp` |
+| `Error.hpp` | `ErrorCode`、`Error{code, systemCode, message}` 与 `Result<T> = std::expected<T, Error>` |
+| `KeyCode.hpp` | `Key`（物理键码，US 布局命名）、`Modifiers`（`\|`、`\|=`、`HasModifier`）、`MouseButton` |
+| `NativeHandle.hpp` | `NativePlatform` 与 `NativeWindowHandle{platform, window, display, windowId}`，注释写明各平台各图形 API 的取用方式 |
+| `Event.hpp` | `EventType`（窗口生命周期/焦点/表面失效恢复/键盘/文本/IME/鼠标）与统一事件结构 `Event` |
+| `Window.hpp` | `WindowDesc`、只能移动的 `Window`：`Create`、非阻塞 `PollEvent/PollEvents`、窗口操作、文本输入开关、状态查询、`NativeHandle()` |
+
+关键接口语义：
+
+- `Window::Create(const WindowDesc&) -> Result<Window>`；尺寸为逻辑客户端 DIP，移动端忽略尺寸/装饰并恒全屏。
+- `PollEvent(Event&)` / `PollEvents()` 永不阻塞；没有事件立即返回。
+- `Close()` 立即销毁原生窗口，幂等；之后仍可 `PollEvent` 取出队列中剩余事件。
+- `ShouldClose()` 在收到 `CloseRequested` 或显式关闭后为真；窗口不会因为点击关闭按钮自动销毁。
+- `SetTextInputEnabled(bool)` 默认开启；关闭后中文输入法不再拦截按键，但普通字符仍通过 `TextInput` 上报。
+- 窗口状态查询：`IsOpen/IsVisible/IsFocused/IsMinimized/IsMaximized/IsFullscreen`、`Width/Height/PixelWidth/PixelHeight/Scale` 等。
+- `SurfaceLost` / `SurfaceRestored` 已作为跨平台事件预留（Win32 不会发出）。
+
+### 1.3 Win32 后端
+
+`CaeliverseBase/src/platform/win32/Win32Window.cpp`（约 1000 行）：
+
+- Per-Monitor V2 DPI 感知与 `ScaleChanged`；创建期间抑制事件并在完成后清空队列，避免启动阶段误报事件。
+- 非阻塞 `PeekMessage` 消息泵。
+- 窗口事件：创建/销毁/显示隐藏/焦点/最小化/最大化/还原/移动/尺寸/关闭请求（`CloseRequested` 不自动销毁）。
+- 键盘：scancode（set 1）+ 扩展位映射为物理 `Key`，记录 `Modifiers` 与自动重复 `repeat`。
+- 文本：`WM_CHAR` / `WM_IME_CHAR` 上屏，过滤控制字符，UTF-16 代理对转 UTF-8（`src/shared/Utf.cpp`）。
+- IME：IMM32 预编辑串 → `CompositionUpdated`（`text` + UTF-8 字节偏移 `cursor`）；提交结果交给 `DefWindowProc` 转成 `WM_CHAR`/`WM_IME_CHAR`，避免中文重复上屏。
+- 文本输入开关：关闭时通过 `ImmAssociateContext(hwnd, nullptr)` 解除输入法关联。
+- 鼠标：按键、移动（含 `deltaX/deltaY` 逻辑坐标增量）、滚轮、进入/离开、`TrackMouseEvent`、捕获处理。
+- 全屏：保存/恢复窗口样式与位置；`SetFullscreen` 兼容最小化/最大化状态。
+- 原生句柄：`platform = Win32`，`window = HWND`，`display = HINSTANCE`。
+- 与 `<windowsx.h>` 的 `IsMinimized` / `IsMaximized` 宏冲突已通过 `#undef` 保护处理（`Window.hpp` 与 Win32 实现中均有注释说明）。
+
+### 1.4 代码规范与文档
+
+- 命名统一为：类与函数大驼峰（PascalCase），私有数据成员 `_` + 小驼峰。公共 API、Win32 实现、示例与测试均已按规范重命名（`Window::Create`、`PollEvent`、`_impl`、`Impl::_hwnd` 等）。
+- `docs/Conventions.md`：记录命名规范、模块 API 文档要求、C++ 风格边界、Git/提交约定（SSH、不自动提交）、AI 协作流程。
+- `CaeliverseBase/API.md`：公共 API 权威文档，逐项说明每个函数的输入、返回值、用途、行为与事件语义，并包含内部实现说明、平台后端扩展契约、构建测试命令。
+- `docs/portability.md`：跨平台目录/CMake 分支设计、一套代码调用示例（已更新为新 API 名称）、GPU API × 平台对照表、Android GameActivity + Gradle + NDK 的 APK/AAB 导出流程与生命周期到事件的映射、macOS/Linux/Web 结构备忘、当前限制。
+- `docs/Target.md`（目标与决策）、`docs/Current.md`（本文件）、`docs/Question.md`（问题与未完成事项）、`README.md`（英文，含优化后的项目定位与设计目标）。
+- 项目记忆 `.workbuddy/memory/` 记录了命名规范与 Git 提交约定。
+
+### 1.5 示例与测试
+
+- `CaeliverseBase/examples/window_demo.cpp`：`CaeliverseWindowDemo`，演示窗口创建、事件循环、按键/文本/IME、鼠标与全屏切换。
+- `CaeliverseBase/tests/win32/window_tests.cpp`：`CaeliverseBaseWindowTests`，使用隐藏窗口 + `PostMessage` 覆盖 10 组用例：非法参数、创建与句柄/非阻塞轮询、键盘（重复/扩展键/小键盘/`VK_PROCESSKEY` 过滤）、文本与代理对、输入开关、鼠标（进入/移动增量/按键/滚轮）、关闭请求与幂等关闭、`SetSize`、全屏切换、移动语义。
+- 已验证：**Debug 与 Release 构建均通过，CTest 全部通过**（重命名后重新验证）。
+- 冒烟：实际启动 `CaeliverseWindowDemo.exe`，窗口正常创建显示，`CloseMainWindow` 触发 `CloseRequested` 后进程正常退出。
+
+## 2. 当前环境
+
+- Windows，CMake 4.5.1，Visual Studio 18 2026 BuildTools，MSVC 14.52（`/std:c++latest` 下 `__cplusplus = 202400L`）。
+- Android SDK 已装（仅 SDK），**没有 NDK、没有 JDK**，因此 Android 后端尚未编译验证。
+
+## 3. 尚未完成
+
+- 平台后端：macOS（Cocoa）、Linux（X11/Wayland）、Web（Emscripten）、Android 均未实现；CMake 在这些平台会直接 `FATAL_ERROR`。
+- Android：`platform/android/` Gradle 工程、`CaeliverseBase/src/platform/android/` 源码、`ANativeWindow` 表面失效/重建、`InputConnection` IME 桥接尚未开始。
+- IME：仅验证了消息路径与上屏路径；真实中文输入法组合、候选窗跟随光标未验证/未实现；TSF 替代 IMM32 未做。
+- 其他窗口能力：无边框拖拽/边缘缩放、触摸事件、剪贴板、文件拖放、多显示器、光标形状等。
+- 渲染 / RHI 尚未开始（Base 只提供原生句柄）。
+
+## 4. 建议的下一步
+
+1. 确认 `Question.md` 中的待决项（WebGPU 绑定选择、macOS 路线、Linux 后端范围等）。
+2. 补齐平台抽象接口后先实现一个非 Win32 后端（建议 Linux/X11 或 macOS Cocoa）验证跨平台 API 是否成立。
+3. 在装了 NDK/JDK 的环境中搭好 `platform/android/` Gradle 外壳并跑通 APK 导出。
+4. 按“先读 `API.md` → 改代码 → 同步文档 → 构建测试”的流程继续迭代，不自动提交。

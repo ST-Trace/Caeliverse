@@ -1,0 +1,251 @@
+# CaeliverseBase 跨平台结构与 Android APK 导出设计
+
+> 状态：Windows (Win32) 后端已实现；其余平台为结构设计，尚未实现。
+> 公共 API 头文件见 `CaeliverseBase/include/Caeliverse/Base/`，完整函数文档见 `CaeliverseBase/API.md`。
+
+## 1. 分层原则
+
+- `CaeliverseBase` 只做操作系统适配：窗口、事件、原生句柄、IME/文本输入。
+- **不链接任何图形库**：OpenGL / OpenGL ES(ANGLE) / Vulkan / Metal / WebGPU 都由后续 RHI 模块消费 `Window::nativeHandle()`，Base 只负责给出足够的原生信息。
+- 公共头文件零平台类型、零 `#ifdef _WIN32`；平台差异全部封装在 `src/platform/<platform>/` 并由 CMake 选择。游戏层永远只写一套调用代码。
+
+```
+Caeliverse/
+├── CaeliverseBase/
+│   ├── API.md                       # 公共 API 权威文档 (输入/返回/用途/行为)
+│   ├── include/Caeliverse/Base/     # 唯一公共 API 头文件
+│   ├── src/shared/                  # UTF 转换等平台无关实现
+│   ├── src/platform/
+│   │   ├── win32/                   # [已实现] Win32Window.cpp
+│   │   ├── android/                 # [计划] ANativeWindow + ALooper + 生命周期
+│   │   ├── cocoa/                   # [计划] macOS: NSApplication/NSWindow/NSView
+│   │   ├── linux/                   # [计划] X11 与 Wayland
+│   │   └── web/                     # [计划] Emscripten canvas
+│   ├── examples/                    # window_demo.cpp
+│   └── tests/                       # win32/window_tests.cpp
+├── thirdparty/                      # ANGLE / Dawn(wgpu-native) / MoltenVK 等以后放这里
+└── docs/portability.md
+```
+
+### CMake 平台选择（当前写法，后续平台直接追加分支）
+
+```cmake
+if(WIN32)
+    list(APPEND CAELIVERSE_BASE_SOURCES src/platform/win32/Win32Window.cpp)
+elseif(ANDROID)
+    list(APPEND CAELIVERSE_BASE_SOURCES
+        src/platform/android/AndroidWindow.cpp
+        src/platform/android/AndroidIme.cpp)
+    target_link_libraries(CaeliverseBase PRIVATE android log)
+elseif(APPLE)
+    # src/platform/cocoa/*.mm
+elseif(UNIX)
+    # src/platform/linux/x11/*.cpp + wayland/*.cpp (运行时按 XDG_SESSION_TYPE 选择)
+endif()
+```
+
+## 2. 调用方语句（一套代码到处跑）
+
+```cpp
+#include <Caeliverse/Base/Base.hpp>
+
+using namespace Caeliverse::Base;
+
+auto created = Window::Create({
+    .title = "Caeliverse",
+    .width = 1280,
+    .height = 720,
+});
+if (!created) { /* created.error().code / message */ }
+Window window = std::move(*created);
+
+// 交给渲染层（RHI）；游戏逻辑本身不关心平台
+NativeWindowHandle native = window.NativeHandle();
+renderer.attach(native);
+
+while (window.IsOpen() && !window.ShouldClose()) {
+    Event event;
+    while (window.PollEvent(event)) {          // 非阻塞，没有事件立即返回 false
+        switch (event.type) {
+        case EventType::CloseRequested: window.Close(); break;
+        case EventType::Resized:        renderer.resize(event.pixelWidth, event.pixelHeight); break;
+        case EventType::ScaleChanged:   renderer.setDpiScale(event.scale); break;
+        case EventType::KeyDown:        if (event.key == Key::Escape) window.Close(); break;
+        case EventType::TextInput:      textField.append(event.text); break;               // 已提交文本 (UTF-8)
+        case EventType::CompositionUpdated: imePreedit = event.text; imeCursor = event.cursor; break;
+        case EventType::SurfaceLost:    renderer.releaseSurface(); break;                  // Android 切后台
+        case EventType::SurfaceRestored: renderer.recreateSurface(window.NativeHandle()); break;
+        default: break;
+        }
+    }
+    renderFrame();
+}
+```
+
+坐标约定：`width()/height()` 与事件里的 `width/height/x/y` 是逻辑单位（DIP）；`pixelWidth()/pixelHeight()` 是物理像素，`物理 = 逻辑 * scale`。渲染用物理像素，UI 用逻辑单位。
+
+## 3. 原生句柄与图形 API 对应（RHI 层实现，不在 Base 内）
+
+`NativeWindowHandle { platform, window, display, windowId }` 的字段含义：
+
+| 平台 | window | display | windowId |
+|---|---|---|---|
+| Win32 | `HWND` | `HINSTANCE` | 0 |
+| Android | `ANativeWindow*` | nullptr | 0 |
+| macOS | `NSView*` (contentView) | `NSWindow*` | 0 |
+| X11 | nullptr | `Display*` | `Window` (XID) |
+| Wayland | `wl_surface*` | `wl_display*` | 0 |
+| Web | canvas 句柄 | nullptr | 0 |
+
+| 图形 API | Win32 | Android | macOS | Linux | Web |
+|---|---|---|---|---|---|
+| OpenGL | WGL: `GetDC(HWND)` | — | NSOpenGLContext(NSView) | GLX(`Display*`,`Window`) / EGL | WebGL (canvas) |
+| OpenGL ES | ANGLE/EGL + HWND | 原生 EGL + `ANativeWindow*` | ANGLE/EGL + NSView | ANGLE/EGL 或 native EGL | WebGL2 |
+| Vulkan | `VkWin32SurfaceCreateInfoKHR{HINSTANCE,HWND}` | `VkAndroidSurfaceCreateInfoKHR{ANativeWindow*}` | MoltenVK（NSView，Vulkan→Metal） | `VkXlibSurfaceCreateInfoKHR` / `VkWaylandSurfaceCreateInfoKHR` | —（用 WebGPU） |
+| Metal | — | — | NSView / CAMetalLayer（可先不写原生，靠 MoltenVK 走 Vulkan） | — | — |
+| WebGPU | `WGPUSurfaceSourceWindowsHWND` | `...AndroidNativeWindow` | CAMetalLayer（在 NSView 上创建） | Xlib / Wayland surface source | canvas |
+
+- WebGPU 是必须项：建议在 `thirdparty/` 评估 Dawn 或 wgpu-native，RHI 用同一套 surface 接口封装。
+- ANGLE 只在 RHI 的 OpenGL ES 后端里使用，Base 不感知。
+- `#ifdef` 只允许出现在 RHI 的 surface 适配函数内部，形式类似：
+
+```cpp
+// RHI 内部：把 NativeWindowHandle 翻译成 VkSurfaceKHR（编译期按平台选择）
+VkSurfaceKHR createVulkanSurface(VkInstance instance, const NativeWindowHandle& h) {
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+#if defined(_WIN32)
+    VkWin32SurfaceCreateInfoKHR ci{ VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
+    ci.hinstance = static_cast<HINSTANCE>(h.display);
+    ci.hwnd = static_cast<HWND>(h.window);
+    vkCreateWin32SurfaceKHR(instance, &ci, nullptr, &surface);
+#elif defined(__ANDROID__)
+    VkAndroidSurfaceCreateInfoKHR ci{ VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR };
+    ci.window = static_cast<ANativeWindow*>(h.window);
+    vkCreateAndroidSurfaceKHR(instance, &ci, nullptr, &surface);
+#elif defined(__APPLE__)
+    // MoltenVK: VkMetalSurfaceCreateInfoEXT / MVK 的 NSView 方式
+#elif defined(__linux__)
+    // X11: display + windowId;  Wayland: display + window
+#endif
+    return surface;
+}
+```
+
+## 4. Android 后端与 APK 导出设计
+
+### 4.1 平台语义差异
+
+- 移动端只有一个全屏窗口：`WindowDesc` 的宽高/装饰/可缩放被忽略，`fullscreen` 恒为真；标题基本不生效（用 launcher label）。
+- 原生句柄只有 `ANativeWindow*`，通过 `window` 字段返回，`platform == NativePlatform::Android`。
+- **表面会失效与重建**：切后台/旋转/分屏时 `APP_CMD_TERM_WINDOW` → `APP_CMD_INIT_WINDOW`。Window 对象保持存活，`nativeHandle().window` 变空/更新，同时发出 `SurfaceLost` / `SurfaceRestored`，渲染层据此释放/重建 surface/交换链（Win32 不会发这两个事件，但跨平台渲染循环可以统一处理）。
+- 事件仍为非阻塞：`pollEvents()` 里调用 `ALooper_pollOnce(0, ...)`，与桌面主循环写法一致。
+
+### 4.2 Activity 方案
+
+- 推荐：Jetpack **GameActivity**（`androidx.games:games-activity`）。它补齐了软键盘/IME `InputConnection`、文本输入、游戏控制器、生命周期等，适合需要中文输入的游戏引擎。
+- 备选：纯 NDK `NativeActivity` + `android_native_app_glue`（`android:hasCode="false"`，APK 里没有 Java 代码，体积小），但 IME 组合串/软键盘要自己在 JNI 层写 `InputConnection`，成本更高。
+
+以下按“GameActivity 外壳 + NDK 构建最终 `.so`”设计。
+
+### 4.3 目录结构（计划）
+
+```
+platform/android/                      # APK 外壳，不属于 CaeliverseBase
+├── settings.gradle.kts
+├── build.gradle.kts
+├── gradle.properties
+├── gradlew / gradlew.bat / gradle/wrapper/
+└── app/
+    ├── build.gradle.kts               # externalNativeBuild.cmake 指向 app/CMakeLists.txt
+    ├── CMakeLists.txt                 # add_subdirectory(../../../..) + add_library(main SHARED ...)
+    └── src/main/
+        ├── AndroidManifest.xml        # GameActivity、全屏主题、configChanges、arm64-v8a
+        ├── java/.../CaeliverseActivity.kt   # 仅为 GameActivity 的薄子类/配置
+        └── res/                       # 图标、主题
+
+CaeliverseBase/src/platform/android/
+├── AndroidWindow.cpp                  # ALooper 轮询、APP_CMD_* 生命周期 -> Event
+├── AndroidIme.cpp                     # InputConnection / 软键盘 -> TextInput / CompositionUpdated
+└── AndroidInput.cpp                   # AInputEvent (按键/指针) -> Key / Mouse (Touch 以后扩展)
+```
+
+`CaeliverseBase` 编译为静态库，最终链接进 `libmain.so`（或引擎总 `libcaeliverse.so`）；Gradle 负责把 `.so` 打进 APK。
+
+### 4.4 生命周期到事件的映射
+
+| 原生来源 | Base 事件 / 状态 |
+|---|---|
+| `APP_CMD_INIT_WINDOW` | `SurfaceRestored` + `Resized`；`nativeHandle().window = ANativeWindow*` |
+| `APP_CMD_TERM_WINDOW` | `SurfaceLost`；`window = nullptr` |
+| `APP_CMD_GAINED_FOCUS` / `LOST_FOCUS` | `FocusGained` / `FocusLost`（同时启停输入法） |
+| `APP_CMD_CONTENT_RECT_CHANGED` / `WINDOW_RESIZED` | `Resized`、`ScaleChanged` |
+| `APP_CMD_CONFIG_CHANGED` | 密度变化时 `ScaleChanged` |
+| `APP_CMD_DESTROY` / 返回键 | `CloseRequested`（`shouldClose()` 置真） |
+| `AInputEvent` 按键/指针 | `KeyDown/Up`、`Mouse*`（触摸事件后续扩展 `Touch*`） |
+| `InputConnection` 提交/预编辑 | `TextInput`、`CompositionUpdated` |
+
+### 4.5 导出 APK / AAB 的流程
+
+Gradle 通过 AGP 的 `externalNativeBuild` 调 CMake + NDK 工具链：
+
+```kotlin
+// platform/android/app/build.gradle.kts 要点
+android {
+    namespace = "com.caeliverse.app"
+    defaultConfig {
+        minSdk = 26
+        targetSdk = 35
+        ndk { abiFilters += listOf("arm64-v8a") }   // 模拟器加 x86_64
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DCAELIVERSE_BUILD_EXAMPLES=OFF", "-DCAELIVERSE_BUILD_TESTS=OFF")
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake { path = file("CMakeLists.txt"); version = "3.22.1+" }
+    }
+    buildTypes {
+        getByName("release") { isMinifyEnabled = false }
+    }
+}
+```
+
+命令行（需先安装 Android SDK、NDK、JDK；本机目前只有 SDK，没有 NDK/JDK）：
+
+```bash
+cd platform/android
+./gradlew :app:assembleDebug        # -> app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+
+./gradlew :app:assembleRelease      # 配好 signingConfig 后 -> app-release.apk
+./gradlew :app:bundleRelease        # 上架用 -> app-release.aab
+```
+
+如果只想交叉编译 C++ 库做验证（不打包）：
+
+```bash
+cmake -S . -B build/android-arm64 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 \
+  -DCAELIVERSE_BUILD_EXAMPLES=OFF -DCAELIVERSE_BUILD_TESTS=OFF
+cmake --build build/android-arm64
+```
+
+APK 内关键内容：`lib/arm64-v8a/libmain.so`（含 CaeliverseBase 与引擎）、`AndroidManifest.xml`、`res/`、`META-INF/`（签名）。`AndroidManifest.xml` 需声明全屏主题、`android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density"`（避免无谓重建，但仍正确处理 `SurfaceLost/Restored`）、`android:resizeableActivity` 与屏幕方向策略。
+
+## 5. 其他平台结构备忘
+
+| 平台 | 后端要点 | 非阻塞事件泵 | 打包产物 |
+|---|---|---|---|
+| macOS | Cocoa：主线程初始化 `NSApplication`，`NSWindow` + `NSView`；`nativeHandle` 给 NSView/NSWindow；Retina 下 `backingScaleFactor` 即 `scale` | `nextEventMatchingMask:untilDate:[NSDate distantPast]` 循环取出 `NSEvent` 并分发 | `Caeliverse.app` bundle（CMake `MACOSX_BUNDLE`，Info.plist，签名/公证） |
+| Linux X11 | Xlib/xcb + Xkb 键映射；`Display*` + `Window` | `XPending` + `XNextEvent` | 可执行文件 / AppImage / deb |
+| Linux Wayland | xdg-shell、wl_seat、text-input-v3（ibus/fcitx）；`wl_display*` + `wl_surface*`；与 X11 在运行时按 `XDG_SESSION_TYPE` 选择 | `wl_display_prepare_read` + `wl_display_read_events` + `wl_display_dispatch_pending`（非阻塞） | 同上 |
+| Web | Emscripten：`WindowDesc` 增加 canvas 选择；浏览器回调只入队，`pollEvents()` 出队；WebGL/WebGPU 用 canvas | 浏览器事件驱动（`emscripten_set_*_callback`），主循环用 `emscripten_set_main_loop` | 静态站点（.wasm/.js/.html） |
+
+## 6. 当前实现状态与限制
+
+- 已实现：Win32 窗口创建/销毁、非阻塞事件队列、窗口控制（尺寸/标题/显示隐藏/最小化/最大化/还原/全屏）、DPI Per-Monitor V2 与 `ScaleChanged`、物理键码 `Key`、UTF-8 文本输入（含代理对）、IME 预编辑/上屏（IMM32 默认组合窗 + 系统候选窗）、开关文本输入（`setTextInputEnabled`，关闭后输入法不吞游戏按键）、鼠标按键/移动/进出/滚轮、原生句柄。
+- Android / macOS / Linux / Web：仅完成公共 API 与 CMake/句柄契约设计，后端待实现。
+- IME 后续增强：TSF（替代 IMM32）、候选窗/组合窗跟随光标（需要 `setImeCursorRect` 之类接口）。
+- 无边框窗口的自定义拖拽/边缘缩放命中测试、触摸事件、剪贴板、文件拖放、多显示器枚举、光标形状等尚未实现。
