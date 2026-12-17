@@ -7,6 +7,7 @@
 - 自研游戏引擎，目标是在一套统一的 C++ 代码上跨平台运行：桌面端（Windows / macOS / Linux / FreeBSD 等类 Unix）、移动端（Android / iOS）以及 Web。
 - 当前阶段只做**基础层**，不包含渲染器、输入映射（Action/按键绑定）、UI 和资源系统。
 - 第三方依赖统一放在根目录 `thirdparty/` 下，以 git submodule 固定在稳定 release tag，由 `thirdparty/CMakeLists.txt` 统一接入（清单与 target 见 `thirdparty/README.md`）；自写 CMake 模块放 `cmake/`。
+- **例外**：WebGPU 实现 **wgpu-native** 不以 git submodule 引入，也不引入 Dawn / webgpu-headers；由 `cmake/FindWGPUNative.cmake` 固定版本（`v29.0.1.1`）按需下载预编译包到构建目录或使用 `WGPUNative_ROOT`，详见 `CaeliverseRHI/API.md`。
 
 ## 2. 技术基线
 
@@ -23,18 +24,25 @@ Caeliverse/
 ├── cmake/                    # 自写 CMake 模块（FindZLIB.cmake 等）
 ├── thirdparty/               # 第三方依赖 git submodule + CMakeLists.txt（见 thirdparty/README.md）
 ├── docs/                     # 目标 / 进度 / 问题 / 规范 / 移植设计
-└── CaeliverseBase/           # 跨平台基础层子项目
+├── CaeliverseBase/           # 跨平台基础层子项目
+│   ├── CMakeLists.txt
+│   ├── API.md                # 公共 API 权威文档（输入/返回/用途/行为）
+│   ├── include/Caeliverse/Base/   # 公共 API 头文件（零平台类型）
+│   ├── src/shared/                # 平台无关实现
+│   ├── src/platform/<platform>/   # 各平台后端
+│   ├── examples/                  # 示例
+│   └── tests/                     # 自动化测试
+└── CaeliverseRHI/            # RHI 图形设备层子项目（当前 WebGPU / wgpu-native）
     ├── CMakeLists.txt
-    ├── API.md                # 公共 API 权威文档（输入/返回/用途/行为）
-    ├── include/Caeliverse/Base/   # 公共 API 头文件（零平台类型）
-    ├── src/shared/                # 平台无关实现
-    ├── src/platform/<platform>/   # 各平台后端
-    ├── examples/                  # 示例
-    └── tests/                     # 自动化测试
+    ├── API.md                # 公共 API 与 wgpu-native 接入权威文档
+    ├── include/Caeliverse/RHI/  # 公共 API 头（Device / ClearColor / DeviceDesc）
+    ├── src/webgpu/              # WebGPU 后端实现
+    ├── examples/                # CaeliverseWebGPUDemo
+    └── tests/                   # CaeliverseRHITests
 ```
 
 - 根构建产出统一输出到 `build/<preset>/bin` 与 `lib`；开关 `CAELIVERSE_BUILD_EXAMPLES`、`CAELIVERSE_BUILD_TESTS` 默认开启。
-- 公共命名：CMake 目标 `CaeliverseBase`，别名 `Caeliverse::Base`；API 命名空间 `Caeliverse::Base`。
+- 公共命名：CMake 目标 `CaeliverseBase`，别名 `Caeliverse::Base`，API 命名空间 `Caeliverse::Base`；CMake 目标 `CaeliverseRHI`，别名 `Caeliverse::RHI`，API 命名空间 `Caeliverse::RHI`。
 - 代码规范：类与函数使用大驼峰（PascalCase），私有数据成员使用 `_` + 小驼峰；详见 `docs/Conventions.md`。
 - 模块文档：每个大模块根目录必须放置 `API.md`，严格记录所有公共函数的输入、返回值、用途和行为，以文档驱动维护，避免项目扩大后上下文超限；详见 `docs/Conventions.md`。
 - README 使用英文，其余文档使用中文。
@@ -70,7 +78,7 @@ Caeliverse/
 - **OpenGL**：Win32 用 `GetDC(HWND)` + WGL；macOS 用 `NSOpenGLContext` + NSView；Linux 用 GLX/EGL。
 - **Vulkan**：Win32 `VkWin32SurfaceCreateInfoKHR`；Android `VkAndroidSurfaceCreateInfoKHR`；macOS 经 **MoltenVK**（Vulkan → Metal）；Linux X11/Wayland 各自 surface 扩展。
 - **OpenGL ES**：走 Google **ANGLE**（EGL + 原生窗口），属于 RHI/第三方能力，Base 只提供句柄。
-- **WebGPU**：**必须支持**；桌面走 Dawn 或 wgpu-native 的 HWND/Xlib/Wayland 等 surface source，Android 走 `...AndroidNativeWindow`，macOS 走 MetalLayer。
+- **WebGPU**：**必须支持**；已确定使用 **wgpu-native**（`v29.0.1.1`，非 submodule）作为 WebGPU 实现，由 `CaeliverseRHI` 封装。桌面 surface source：Win32 `WGPUSurfaceSourceWindowsHWND`（已验证）、X11 `...XlibWindow` / Wayland `...WaylandSurface`（代码已写未验证）；Android `...AndroidNativeWindow`（代码已写，模块暂未构建）；macOS / iOS 需要 `...MetalLayer`（尚缺 CAMetalLayer 适配层）。
 - **Metal**：原生后端可先不做；需要时用 MoltenVK 或后续补原生 `CAMetalLayer`。
 - 平台 `#ifdef` 只允许出现在 RHI 的 surface 适配函数里，不允许进入游戏层代码。
 - 移动端只有一个全屏窗口（忽略尺寸、装饰、可缩放），但桌面端事件语义必须完整，重点在桌面事件。
@@ -106,6 +114,6 @@ Caeliverse/
 
 ## 7. 现阶段非目标
 
-- 渲染器、RHI 本体、窗口内软件绘制。
+- 渲染器、2D 绘制层、窗口内软件绘制；RHI 目前只有 WebGPU 设备、交换链与清屏帧循环的初版，纹理/缓冲/管线/绑定组/绘制命令尚未开始。
 - 无边框窗口拖拽/边缘缩放命中、触摸扩展、剪贴板、文件拖放、多显示器枚举、光标形状。
 - 原生 Metal 后端、Web (Emscripten) 后端、真实中文输入法的候选窗跟随（后续做）。

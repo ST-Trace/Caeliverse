@@ -1,12 +1,12 @@
 # Caeliverse 当前进度
 
-> 最后更新：2026-12-17。对应代码状态以 `git status` / `git log` 为准；本轮跨平台窗口后端改动尚未提交。
+> 最后更新：2026-12-17。对应代码状态以 `git status` / `git log` 为准。
 
 ## 1. 已完成
 
 ### 1.1 项目骨架与仓库
 
-- 根 `CMakeLists.txt`：项目 `Caeliverse` 0.1.0，C++26；MSVC 加 `/std:c++latest`、`/utf-8`，其他编译器设 `CMAKE_CXX_STANDARD 26`；统一输出目录；选项 `CAELIVERSE_BUILD_EXAMPLES`、`CAELIVERSE_BUILD_TESTS`；`list(PREPEND CMAKE_MODULE_PATH cmake)` 后依次 `add_subdirectory(thirdparty)`、`add_subdirectory(CaeliverseBase)`。
+- 根 `CMakeLists.txt`：项目 `Caeliverse` 0.1.0，C++26；MSVC 加 `/std:c++latest`、`/utf-8`，其他编译器设 `CMAKE_CXX_STANDARD 26`；统一输出目录；选项 `CAELIVERSE_BUILD_EXAMPLES`、`CAELIVERSE_BUILD_TESTS`、`CAELIVERSE_BUILD_RHI`（默认 ON）；`list(PREPEND CMAKE_MODULE_PATH cmake)` 后依次 `add_subdirectory(thirdparty)`、`add_subdirectory(CaeliverseBase)`、`add_subdirectory(CaeliverseRHI)`（开启 RHI 时）。
 - `CMakePresets.json`：`msvc-x64`（Visual Studio 18 2026 生成器，`v145` 工具集）+ `msvc-x64-debug` / `msvc-x64-release` 构建预设。
 - `cmake/FindZLIB.cmake`：优先复用 `thirdparty/zlib-ng` 提供的 `ZLIB::ZLIB`，避免查找系统 zlib。
 - `.gitignore`：补充了 `build/`、`.workbuddy/`。
@@ -71,6 +71,7 @@
 ### 1.6 第三方依赖
 
 - 9 个依赖以 git submodule（浅克隆，`.gitmodules` 记录 `shallow = true`）引入 `thirdparty/`，固定到稳定 tag：quill v14.1.0、doctest v2.5.3、JoltPhysics v5.7.0、kcp 2.1.1、asio asio-1-39-0、glaze v9.1.0、libpng v1.6.59、libjpeg-turbo 3.2.1、zlib-ng 2.2.5；清单与接入说明见 `thirdparty/README.md`。
+- **例外**：WebGPU 实现 wgpu-native **不是** submodule，也不在 `thirdparty/` 内，由 `cmake/FindWGPUNative.cmake` 按需下载到构建目录（见 §1.8 与 `thirdparty/README.md` §5）。
 - 根 `CMakeLists.txt` 在 `CaeliverseBase` 之前 `add_subdirectory(thirdparty)`；全部按静态库 / header-only 接入，关闭各库自带测试、示例、工具与安装规则，统一暴露 `Caeliverse::Quill`、`Doctest`、`DoctestMain`、`Jolt`、`Kcp`、`Asio`、`Glaze`、`Zlib`、`Png`、`Jpeg` 别名。
 - 特殊处理：`cmake/FindZLIB.cmake` 让 libpng 复用 zlib-ng 的 `ZLIB::ZLIB`；libjpeg-turbo 因上游禁止 `add_subdirectory()` 改用 `ExternalProject_Add()` 独立构建并按配置导入 `jpeg-static`（仅核心 libjpeg API；TurboJPEG 内嵌自有 zlib，与 zlib-ng 链接会重复符号，故关闭）；Jolt 关闭 GPU compute（DX12/VK/MTL）只保留 CPU compute；asio 手写 INTERFACE target。
 - 已验证：Debug 与 Release 构建均通过（包含全部第三方库与多配置 libjpeg-turbo），CTest 通过；另用临时 smoke 用例编译链接全部 `Caeliverse::*` 依赖通过后已移除。本机未装 NASM，libjpeg-turbo 当前为纯 C 实现。
@@ -86,10 +87,21 @@
 - 尚未实现：Web (Emscripten) 后端；非 Win32 平台 IME；X11 触摸 (XInput2)；Wayland fractional-scale / text-input / xdg-decoration。
 - 验证：本机仅能验证 Win32，Debug/Release 构建与 CTest 通过；其余 5 个后端（X11/Wayland、macOS、Android、iOS）**均未在对应平台编译验证**。API 与平台约定已同步到 `CaeliverseBase/API.md`、`docs/portability.md`、`docs/Question.md`。
 
+### 1.8 WebGPU RHI 初版 (2026-12-17)
+
+- 新模块 `CaeliverseRHI`（目标 `CaeliverseRHI`，别名 `Caeliverse::RHI`，命名空间 `Caeliverse::RHI`）：公共头 `include/Caeliverse/RHI/{RHI.hpp,Device.hpp}`（pimpl，不暴露任何 WebGPU 类型），实现 `src/webgpu/WebGPUDevice.cpp`，权威文档 `CaeliverseRHI/API.md`。
+- 公共 API：`ClearColor{r,g,b,a}`、`DeviceDesc{forceFallbackAdapter, highPerformance}`，以及只能移动的 `Device`：`Create / IsValid / Width / Height / Resize / BeginFrame / EndFrame / IsFrameActive`；`CaeliverseBase` 的 `ErrorCode` 新增 `GraphicsInitializationFailed`。
+- 能力：从 `Base::Window::NativeHandle()` 创建 WebGPU surface → adapter → device + 默认 queue；查询 surface capabilities（`formats[0]`、`alphaModes[0]`、呈现模式固定 `Fifo`）；按窗口物理像素尺寸配置交换链；`BeginFrame` 获取当前帧纹理并开启 `LoadOp=Clear` render pass，`EndFrame` 提交并 `wgpuSurfacePresent`；`Timeout / Outdated / Lost / Occluded` 等状态跳过或按当前尺寸重配；帧内 `Resize` 延迟到 `EndFrame` 后应用；析构时丢弃未结束帧。
+- **wgpu-native 接入（非 submodule）**：固定版本 `v29.0.1.1`。`cmake/FindWGPUNative.cmake` 优先使用 `WGPUNative_ROOT`（CMake 变量或环境变量），否则自动下载对应平台官方预编译 zip（SHA256 校验）并解压到 `build/<preset>/_deps/wgpu-native/v29.0.1.1/<asset>/`；只链接动态库（Windows 为 `wgpu_native.dll.lib` + `wgpu_native.dll`），`caeliverse_rhi_copy_runtime(<target>)` 在构建后复制运行库（Unix 追加 BUILD_RPATH）。仓库不包含 wgpu-native / Dawn / webgpu-headers 的源码或子模块。
+- 平台范围：Win32 已验证（`WGPUSurfaceSourceWindowsHWND`，`hinstance=display`、`hwnd=window`）；Linux X11 / Wayland（`XlibWindow` / `WaylandSurface`）与 Android（`AndroidNativeWindow`）surface 分支代码已写但未编译验证；macOS / iOS 暂时返回 `UnsupportedPlatform`（缺 `CAMetalLayer` 适配层）；`ANDROID` 与 iOS 下 `CaeliverseRHI` 暂不构建（CMake 警告并跳过）；Web 未实现。
+- 示例 / 测试：`CaeliverseWebGPUDemo`（窗口 + 随时间变化的清屏色；Esc 退出、F11 全屏、`Resized/ScaleChanged` 触发 `Resize`）；`CaeliverseRHITests`（CTest `CaeliverseRHI.WebGPU`：无效窗口错误、设备创建、帧循环、非法/帧外/帧内 `Resize`、移动语义、未结束帧析构）。
+- 验证（2026-12-17，Windows x64 MSVC）：Debug 与 Release 全量构建成功；CTest 2 项全部通过（`CaeliverseBase.Window`、`CaeliverseRHI.WebGPU`）；`CaeliverseWebGPUDemo.exe` 启动输出 `WebGPU device ready: 1280x720 px` 并正常运行数秒（由 `timeout` 结束）。本机 `build/msvc-x64/_deps/wgpu-native/` 已缓存解压后的 v29.0.1.1；首次配置在无缓存环境会自动从 GitHub 下载，受限网络可手动解压并设置 `WGPUNative_ROOT`。
+
 ## 2. 当前环境
 
 - Windows，CMake 4.5.1，Visual Studio 18 2026 BuildTools，MSVC 14.52（`/std:c++latest` 下 `__cplusplus = 202400L`）。
 - Android SDK 已装（仅 SDK），**没有 NDK、没有 JDK**，因此 Android 后端尚未编译验证。
+- WebGPU 依赖 wgpu-native v29.0.1.1 预编译包（`build/msvc-x64/_deps/wgpu-native/` 缓存，已加入 `.gitignore` 覆盖的 `build/`），无需额外 SDK。
 
 ## 3. 尚未完成
 
@@ -98,11 +110,12 @@
 - 非 Win32 平台 IME：全部暂缓（仅普通键盘文本）；X11 触摸 (XInput2) 未接入；Wayland 的 text-input / fractional-scale / xdg-decoration 未实现。
 - IME（Win32）：仅验证了消息路径与上屏路径；真实中文输入法组合、候选窗跟随光标未验证/未实现；TSF 替代 IMM32 未做。
 - 其他窗口能力：无边框拖拽/边缘缩放、剪贴板、文件拖放、多显示器、光标形状等。
-- 渲染 / RHI / 2D 绘制层尚未开始（Base 只提供原生句柄）。
+- RHI：`CaeliverseRHI` 目前只有 WebGPU 设备 / 交换链 / 单色清屏帧循环；纹理、缓冲、采样器、管线、绑定组、绘制命令、帧内自定义 render pass、MSAA、设备丢失处理均未实现。macOS/iOS WebGPU surface 缺 `CAMetalLayer` 适配层，Android/iOS 下模块未构建，Linux X11/Wayland 与 Android 的 surface 分支未编译验证。
+- 2D 绘制层（GPUI 概念、retained + 脏矩形、FreeType、插值算法）尚未开始。
 
 ## 4. 建议的下一步
 
-1. 在各自平台环境先编译验证新后端：Linux (X11/Wayland) → macOS → 装了 NDK 的 Android → iOS，并补对应平台测试。
-2. 确认后续 2D 绘制层方案（GPUI 概念、retained/dirty-rect、FreeType、插值算法）与 RHI 后端优先级；当前无渲染层。
+1. 确认 2D 绘制层方案（GPUI 概念、retained/dirty-rect、FreeType、插值算法）及其所需的 RHI 绘制接口（纹理/图集、缓冲、管线、绑定组、帧内 render pass），再在当前 `CaeliverseRHI` 上扩展。
+2. 在各自平台环境编译验证窗口后端：Linux (X11/Wayland) → macOS → 装了 NDK 的 Android → iOS，并补对应平台测试；同时补 WebGPU 的 macOS/iOS `CAMetalLayer` 适配层与 Android/iOS wgpu-native 打包。
 3. 再按需补 Web (Emscripten) 后端与非 Win32 IME。
 4. 按“先读 `API.md` → 改代码 → 同步文档 → 构建测试”的流程继续迭代，不自动提交。

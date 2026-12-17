@@ -1,6 +1,6 @@
 # thirdparty 第三方依赖
 
-本目录以 **git submodule** 引入引擎用到的第三方库，统一固定在各自的稳定 release tag（浅克隆），由根目录的 `thirdparty/CMakeLists.txt` 接入构建。子模块目录内不做任何修改，所有构建选项都在 `thirdparty/CMakeLists.txt` 中设置。
+本目录以 **git submodule** 引入引擎用到的第三方库，统一固定在各自的稳定 release tag（浅克隆），由根目录的 `thirdparty/CMakeLists.txt` 接入构建。子模块目录内不做任何修改，所有构建选项都在 `thirdparty/CMakeLists.txt` 中设置。**唯一的例外是 WebGPU 实现 wgpu-native**：它有意不放在本目录、也不作为 submodule，见 §5。
 
 ## 1. 依赖清单
 
@@ -65,3 +65,7 @@ git -C thirdparty/quill checkout v14.1.0
 ```
 
 子模块 URL 统一使用 HTTPS，便于无 SSH 配置的环境拉取公开依赖。
+
+## 5. 不作为 submodule 的依赖
+
+- **wgpu-native（WebGPU）**：有意不放在 `thirdparty/`，也不作为 git submodule / FetchContent 子项目引入；仓库只用 `cmake/FindWGPUNative.cmake` 固定版本 `v29.0.1.1` 与各平台 SHA256。配置时优先使用 `WGPUNative_ROOT`（CMake 变量或环境变量），否则下载官方预编译 zip 并解压到 `build/<preset>/_deps/wgpu-native/`，只链接动态库并把运行库复制到可执行文件旁。接入细节与平台支持见 `CaeliverseRHI/API.md` §1.1。

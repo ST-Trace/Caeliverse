@@ -25,7 +25,8 @@ Early development. The repository currently contains the CMake skeleton and the 
 | macOS (Cocoa) / iOS (UIKit) / Android (NDK) backends | Implemented, not yet compiled on target |
 | Web (Emscripten) backend | Planned |
 | Android APK export (GameActivity + Gradle + NDK) | Designed, not implemented |
-| Renderer / RHI (OpenGL, Vulkan, WebGPU, ...) | Not started |
+| `CaeliverseRHI` — WebGPU device layer (wgpu-native v29.0.1.1, not a submodule) | Device creation, swapchain and clear-frame loop; Win32 tested, other platforms pending |
+| RHI draw API, 2D layer / renderer | Not started |
 
 See [docs/Current.md](docs/Current.md) for the detailed progress list and [docs/Question.md](docs/Question.md) for open decisions and known gaps.
 
@@ -36,7 +37,7 @@ Caeliverse/
 ├── CMakeLists.txt               # Root project: C++26 toolchain setup and module wiring
 ├── CMakePresets.json            # msvc-x64 configure / debug / release presets
 ├── cmake/                       # Project CMake modules (FindZLIB.cmake, ...)
-├── thirdparty/                  # Git submodule dependencies + CMake integration
+├── thirdparty/                  # Git submodule dependencies + CMake integration (wgpu-native is NOT here)
 ├── CaeliverseBase/              # Cross-platform portability layer (Win32 tested; X11/Wayland, macOS, Android, iOS implemented but unverified)
 │   ├── API.md                   # Complete module API reference and implementation contract
 │   ├── include/Caeliverse/Base/ # Public headers (no platform types)
@@ -44,6 +45,12 @@ Caeliverse/
 │   ├── src/platform/win32/      # Win32 backend
 │   ├── examples/                # CaeliverseWindowDemo
 │   └── tests/                   # Automated tests
+├── CaeliverseRHI/               # RHI device layer; WebGPU backend via wgpu-native (Win32 tested, not a submodule)
+│   ├── API.md                   # Module API reference + wgpu-native integration contract
+│   ├── include/Caeliverse/RHI/  # Public headers (Device, ClearColor, DeviceDesc)
+│   ├── src/webgpu/              # WebGPU backend + per-platform surface adapter
+│   ├── examples/                # CaeliverseWebGPUDemo
+│   └── tests/                   # CaeliverseRHITests
 └── docs/                        # Target, current progress, open questions, conventions, portability
 ```
 
@@ -54,6 +61,7 @@ Requirements on Windows:
 - Git (third-party dependencies are git submodules; run `git submodule update --init --depth 1` after cloning)
 - CMake 4.0 or newer
 - Visual Studio 2026 Build Tools with the v145 toolset (MSVC 14.52) and the "Desktop development with C++" workload
+- No extra SDK for WebGPU: the first configure downloads the pinned wgpu-native prebuilt release (`v29.0.1.1`, verified by SHA256) into `build/<preset>/_deps/wgpu-native/`. For offline or restricted networks, extract the release yourself and pass `-DWGPUNative_ROOT=<extracted dir>`, or configure with `-DCAELIVERSE_BUILD_RHI=OFF`.
 
 ```bash
 git submodule update --init --depth 1
@@ -65,7 +73,7 @@ cmake --build --preset msvc-x64-release
 ctest --test-dir build/msvc-x64 -C Release --output-on-failure
 ```
 
-CMake options: `CAELIVERSE_BUILD_EXAMPLES` (default `ON`) and `CAELIVERSE_BUILD_TESTS` (default `ON`).
+CMake options: `CAELIVERSE_BUILD_EXAMPLES` (default `ON`), `CAELIVERSE_BUILD_TESTS` (default `ON`) and `CAELIVERSE_BUILD_RHI` (default `ON`).
 
 MSVC does not yet expose a `/std:c++26` switch or a CMake `CXX26` dialect mapping, so the root project uses `/std:c++latest` together with `/utf-8` for MSVC and `CMAKE_CXX_STANDARD 26` for other compilers.
 
@@ -112,6 +120,8 @@ int main() {
 
 Dependencies live under `thirdparty/` as pinned git submodules and are wired into the build by `thirdparty/CMakeLists.txt`: Quill (logging), doctest (unit testing), JoltPhysics (physics), kcp (reliable UDP), Asio (networking), Glaze (JSON), libpng, libjpeg-turbo, and zlib-ng. They are built as static libraries (header-only where applicable) and exposed through `Caeliverse::*` alias targets. See [thirdparty/README.md](thirdparty/README.md) for versions, target names, and integration notes.
 
+The WebGPU implementation, **wgpu-native** (`v29.0.1.1`), is intentionally **not** a git submodule and is not vendored under `thirdparty/`. `cmake/FindWGPUNative.cmake` either uses a local `WGPUNative_ROOT` or downloads the official prebuilt archive into the build tree (SHA256-checked, never committed). No Dawn or webgpu-headers checkout is required.
+
 ## Documentation
 
 | File | What it covers |
@@ -123,6 +133,7 @@ Dependencies live under `thirdparty/` as pinned git submodules and are wired int
 | [docs/Conventions.md](docs/Conventions.md) | Code style, module API documentation rules, git workflow |
 | [docs/portability.md](docs/portability.md) | Platform layout, native handle ↔ graphics API mapping, Android APK export design |
 | [CaeliverseBase/API.md](CaeliverseBase/API.md) | Every public type and function: inputs, returns, purpose, behavior |
+| [CaeliverseRHI/API.md](CaeliverseRHI/API.md) | WebGPU device layer API, wgpu-native integration, platform surface support, limitations |
 | [thirdparty/README.md](thirdparty/README.md) | Third-party submodules, pinned versions, CMake targets, integration notes |
 
 ## Working with AI Agents

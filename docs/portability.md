@@ -1,12 +1,13 @@
 # CaeliverseBase 跨平台结构与 Android APK 导出设计
 
 > 状态（2026-12-17）：Windows (Win32) 已实现并本机验证；X11 / Wayland（Linux 与 FreeBSD 等）、macOS、Android、iOS 后端代码已实现并接入 CMake，但尚未在对应平台编译验证；Web (Emscripten) 尚未实现。
+> RHI：`CaeliverseRHI` 已实现 WebGPU（wgpu-native v29.0.1.1，非 submodule）的设备 / 交换链 / 清屏帧循环，Win32 已验证；其他平台见 §3。
 > 公共 API 头文件见 `CaeliverseBase/include/Caeliverse/Base/`，完整函数文档见 `CaeliverseBase/API.md`。
 
 ## 1. 分层原则
 
 - `CaeliverseBase` 只做操作系统适配：窗口、事件、原生句柄、IME/文本输入。
-- **不链接任何图形库**：OpenGL / OpenGL ES(ANGLE) / Vulkan / Metal / WebGPU 都由后续 RHI 模块消费 `Window::nativeHandle()`，Base 只负责给出足够的原生信息。
+- **不链接任何图形库**：OpenGL / OpenGL ES(ANGLE) / Vulkan / Metal / WebGPU 都由 RHI 模块（当前 `CaeliverseRHI` 的 WebGPU 后端）消费 `Window::NativeHandle()`，Base 只负责给出足够的原生信息。
 - 公共头文件零平台类型、零 `#ifdef _WIN32`；平台差异全部封装在 `src/platform/<platform>/` 并由 CMake 选择。游戏层永远只写一套调用代码。
 
 ```
@@ -24,7 +25,11 @@ Caeliverse/
 │   │   # web/ 尚未实现
 │   ├── examples/                    # window_demo.cpp
 │   └── tests/                       # win32/window_tests.cpp
-├── thirdparty/                      # ANGLE / Dawn(wgpu-native) / MoltenVK 等以后放这里
+├── CaeliverseRHI/                   # [已实现, Win32 已验证] WebGPU 设备层 (wgpu-native, 非 submodule)
+│   ├── include/Caeliverse/RHI/      # Device 等公共 API
+│   ├── src/webgpu/                  # WebGPU 后端 + 平台 surface 适配
+│   └── CMakeLists.txt               # find_package(WGPUNative)
+├── thirdparty/                      # 第三方 submodule（ANGLE / MoltenVK 等以后放这里；wgpu-native 不在此）
 └── docs/portability.md
 ```
 
@@ -116,9 +121,9 @@ while (window.IsOpen() && !window.ShouldClose()) {
 | OpenGL ES | ANGLE/EGL + HWND | 原生 EGL + `ANativeWindow*` | macOS: ANGLE/EGL + NSView；iOS: EAGL/EGL + UIView(CAMetalLayer/CALayer) | ANGLE/EGL 或 native EGL | WebGL2 |
 | Vulkan | `VkWin32SurfaceCreateInfoKHR{HINSTANCE,HWND}` | `VkAndroidSurfaceCreateInfoKHR{ANativeWindow*}` | macOS: MoltenVK（NSView，Vulkan→Metal）；iOS 暂无 MoltenVK 路线 | `VkXlibSurfaceCreateInfoKHR` / `VkWaylandSurfaceCreateInfoKHR` | —（用 WebGPU） |
 | Metal | — | — | macOS: NSView / CAMetalLayer（可先不写原生，靠 MoltenVK 走 Vulkan）；iOS: UIView.layer (CAMetalLayer) | — | — |
-| WebGPU | `WGPUSurfaceSourceWindowsHWND` | `...AndroidNativeWindow` | macOS: CAMetalLayer（在 NSView 上创建）；iOS: CAMetalLayer (UIView) | Xlib / Wayland surface source | canvas |
+| WebGPU | `WGPUSurfaceSourceWindowsHWND`（[已验证] `hinstance=display, hwnd=window`） | `...AndroidNativeWindow`（[代码已写, 模块暂未构建]） | macOS / iOS 需 `WGPUSurfaceSourceMetalLayer`（[未实现] 缺 CAMetalLayer 适配层） | `WGPUSurfaceSourceXlibWindow(display, windowId)` / `...WaylandSurface(display, window)`（[代码已写, 未验证]） | canvas（未实现） |
 
-- WebGPU 是必须项：建议在 `thirdparty/` 评估 Dawn 或 wgpu-native，RHI 用同一套 surface 接口封装。
+- WebGPU 是必须项：已确定使用 **wgpu-native**（Rust 版 wgpu 的 C API，`v29.0.1.1`），由 `CaeliverseRHI` 的 WebGPU 后端封装。**不以 git submodule 引入**（也不引入 Dawn / webgpu-headers）：`cmake/FindWGPUNative.cmake` 优先使用 `WGPUNative_ROOT`，否则把官方预编译 zip 下载到 `build/<preset>/_deps/wgpu-native/`（SHA256 校验，不入库）。平台 `#ifdef` 只出现在 `CaeliverseRHI/src/webgpu/WebGPUDevice.cpp` 的 `CreateSurface`（Win32 已验证；X11/Wayland/Android 分支代码已写未验证；macOS/iOS 未实现）。
 - ANGLE 只在 RHI 的 OpenGL ES 后端里使用，Base 不感知。
 - `#ifdef` 只允许出现在 RHI 的 surface 适配函数内部，形式类似：
 
@@ -268,6 +273,7 @@ APK 内关键内容：`lib/arm64-v8a/libmain.so`（含 CaeliverseBase 与引擎�
 - **Android（未编译验证）**：`android_app`（通过 `SetAndroidApp`，与 `android_native_app_glue` 配套）、生命周期/表面失效重建、表面尺寸/密度缩放、物理键与 Unicode 文本、触摸多点、基础鼠标；无 IME/软键盘、无 Gradle 外壳。
 - **iOS（未编译验证）**：UIKit `UIWindow`/`UIView`、布局/缩放、多点触摸、硬件键盘（UIKey/HID）、前后台焦点、前后台切换取消触摸；无软键盘/IME、无 `SurfaceLost`。
 - **FreeBSD**：无独立后端；与 Linux 共用 X11 / Wayland 两份实现（CMake `UNIX` 分支同样生效），依赖 pkg-config 找到 libX11、wayland-client、wayland-protocols、xkbcommon。
+- **RHI / WebGPU（Win32 已验证）**：`CaeliverseRHI`（wgpu-native v29.0.1.1，非 submodule）提供 `Device::Create / Resize / BeginFrame / EndFrame` 清屏帧循环；surface 来源 Win32 已验证，X11/Wayland/Android 分支未编译验证，macOS/iOS 未实现，Android/iOS 暂不构建；无纹理/管线/绑定组/绘制 API。
 - **Web**：未实现。
 - IME 后续增强：TSF（替代 IMM32）、候选窗/组合窗跟随光标（需要 `setImeCursorRect` 之类接口）。
 - 无边框窗口的自定义拖拽/边缘缩放命中测试、剪贴板、文件拖放、多显示器枚举、光标形状等尚未实现。

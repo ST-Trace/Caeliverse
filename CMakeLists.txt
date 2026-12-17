@@ -32,6 +32,7 @@ list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 option(CAELIVERSE_BUILD_EXAMPLES "Build Caeliverse example programs" ON)
 option(CAELIVERSE_BUILD_TESTS "Build Caeliverse tests" ON)
+option(CAELIVERSE_BUILD_RHI "Build CaeliverseRHI (WebGPU device layer on wgpu-native)" ON)
 
 if(CAELIVERSE_BUILD_TESTS)
     enable_testing()
@@ -39,3 +40,6 @@ endif()
 
 add_subdirectory(thirdparty)
 add_subdirectory(CaeliverseBase)
+if(CAELIVERSE_BUILD_RHI)
+    add_subdirectory(CaeliverseRHI)
+endif()

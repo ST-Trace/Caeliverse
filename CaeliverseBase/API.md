@@ -82,6 +82,7 @@ template <typename T> using Result = std::expected<T, Error>;
 | `UnsupportedPlatform` | 平台不支持（预留） | 后续平台后端使用 |
 | `WindowCreationFailed` | 原生窗口创建失败 | `Window::Create`：`CreateWindowExW` 失败，`systemCode = GetLastError()` |
 | `PlatformFailure` | 其他原生调用失败 | `Window::Create`：窗口类注册失败，`systemCode = GetLastError()` |
+| `GraphicsInitializationFailed` | 图形设备初始化失败（surface / adapter / device / 交换链配置） | `CaeliverseRHI` 的 `Device::Create`；`systemCode` 为 wgpu 状态枚举值或 0 |
 
 ### 2.2 输入枚举与修饰键（`KeyCode.hpp`）
 

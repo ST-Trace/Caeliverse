@@ -6,7 +6,7 @@
 
 | # | 问题 | 选项 / 影响 |
 |---|---|---|
-| Q1 | **WebGPU 绑定选哪个** | Dawn（Chromium 官方，C++ API，构建较重，三平台支持成熟）或 wgpu-native（Rust 实现，C 头文件，更轻，与 Rust WebGPU 生态一致）。影响 `thirdparty/` 引入方式和 RHI 封装。 |
+| Q1 | **WebGPU 绑定选哪个** | **已确定**：wgpu-native（Rust 版 wgpu 的 C API，`webgpu.h`），固定 `v29.0.1.1`。**不作为 git submodule，也不引入 Dawn / webgpu-headers**：`cmake/FindWGPUNative.cmake` 优先用 `WGPUNative_ROOT`，否则自动下载官方预编译 zip 到 `build/<preset>/_deps/wgpu-native/`（SHA256 校验，不入库）。详见 `CaeliverseRHI/API.md`。 |
 | Q2 | **macOS 的 Metal 路线** | 先不写原生 Metal，只走 MoltenVK（Vulkan → Metal）；或同时做原生 Metal（NSView/CAMetalLayer）。当前倾向先靠 MoltenVK，与用户“metal 可以先不写”一致。 |
 | Q3 | ~~**Linux 后端范围**~~ | **已确定**：Wayland 必须支持，同时兼容 X11（X Window）；运行时按会话选择后端。详见 `docs/Target.md` §3.3。不再作为待决项。 |
 | Q4 | **平台验证顺序** | 6 个窗口后端代码均已接入（Win32 已测；X11/Wayland、macOS、Android、iOS 未编译验证）。后续需要在对应环境验证，并决定是否/何时补 Web (Emscripten) 后端。 |
@@ -23,6 +23,11 @@
 
 ## 2. 尚未实现的功能（待办）
 
+- **RHI / WebGPU（2026-12-17 初版）**：`CaeliverseRHI` 仅实现设备创建、交换链尺寸管理与清屏帧循环（Win32 已验证）。尚无纹理/缓冲/采样器/管线/绑定组/绘制命令、帧内自定义 render pass、MSAA、PresentMode / alphaMode / HDR 选项；2D 绘制层与 GPUI 风格 retained/dirty-rect 树尚未开始。
+  - macOS / iOS：WebGPU surface 需要 `CAMetalLayer`（`WGPUSurfaceSourceMetalLayer`），Base 给的是 `NSView*` / `UIView*`，缺适配层；`Device::Create` 返回 `UnsupportedPlatform`。
+  - Android / iOS：`CaeliverseRHI/CMakeLists.txt` 目前警告并跳过构建；移动端 wgpu-native 发行包（静态库）未接入 `FindWGPUNative.cmake` 与 APK / framework 打包。
+  - Linux X11 / Wayland 与 Android 的 surface 分支代码已写但未编译验证；FreeBSD 无官方预编译 wgpu-native 包（可用 `WGPUNative_ROOT` 自备，未验证）。
+  - 设备丢失 / 未捕获错误回调、`SuccessSuboptimal` 重配、`wgpuSurfaceConfigure` 错误上报、`EndFrame` 成败返回均未实现。
 - **平台后端验证**：X11、Wayland、macOS、Android、iOS 后端代码已完成并接入 CMake，但本机缺 Linux/macOS/NDK 工具链，**均未编译/运行验证**；Web（Emscripten）后端未实现。
 - **Android APK 导出**：`platform/android/` Gradle 工程、外壳、`AndroidManifest.xml` 尚未创建；窗口层已按 `android_app` + `SetAndroidApp` 接入，本机缺 NDK/JDK，无法编译验证；IME/`InputConnection` 未实现。
 - **非 Win32 IME**：X11/Wayland/macOS/Android/iOS 均未接入系统输入法预编辑与候选窗（只上报普通键盘文本）；`SetTextInputEnabled` 仅保留开关状态。
@@ -45,7 +50,7 @@
   - `Window::SetSize` 在各平台语义不同：Wayland no-op（协议限制）、macOS 经 `setContentSize:` 异步生效、移动端 no-op。
   - Wayland：`Show/Hide` 仅更新状态与事件（实际映射由渲染层附加 buffer 决定）、`Focus` no-op、最小化无法解除、仅整数缩放。
   - X11：全屏/最大化/最小化依赖 EWMH 窗口管理器；无触摸；X11 文本翻译使用 XIM/XIC（`XIMPreeditNothing`），不处理 IME 组合。
-  - `SurfaceLost` / `SurfaceRestored` 由 Android 表面销毁/重建发出；iOS 与桌面端不发。
+  - `SurfaceLost` / `SurfaceRestored` 由 Android 表面销毁/重建发出；iOS 与桌面端不发。RHI 尚未订阅/处理这两个事件（移动端 RHI 接入时需重建 Device）。
   - 非 Win32 平台由 `src/shared/WindowCommon.cpp` 统一实现 `Window` 成员（移动构造/赋值 `= default`）；Win32 仍为独立实现，两套需保持语义同步（尚未把 Win32 迁到 `PlatformBackend`）。
   - 没有 CI 配置，也没有更多平台测试。
 
@@ -60,6 +65,9 @@
 | 鼠标移动测试首次失败 | `TrackMouseEvent` / 进入状态与初始基准点处理不一致 | 修正 `WM_MOUSEMOVE` 处理逻辑（首次移动先发 `MouseEntered`，后续移动计算逻辑位移） |
 | 窗口刚创建就收到无效事件 | 创建期间 `WM_SIZE` 等消息误报 | 隐藏创建并清空初始消息队列后再显示 |
 | `Window::IsMinimized` / `IsMaximized` 编译报错 | Windows `<windowsx.h>` 把 `IsMinimized(hwnd)` / `IsMaximized(hwnd)` 定义为函数宏，与本类方法名冲突 | 在 `Window.hpp` 与 `Win32Window.cpp` 中主动 `#undef IsMinimized` / `IsMaximized` 并注释说明原因 |
+| wgpu-native v29 异步请求模型（`WGPUFuture` + `CallbackInfo.mode`） | 官方 C 示例未显式设置 `mode`；`AllowSpontaneous` 会在任意线程回调，不适合在 `Create` 返回前用栈上状态等待 | 显式使用 `WGPUCallbackMode_AllowProcessEvents`，在 `PumpUntil` 中循环 `wgpuInstanceProcessEvents`（1 ms 间隔，15 s 超时）等待 adapter / device 回调完成 |
+| wgpu-native 发行包同时带巨大的静态库与动态库 | `wgpu_native.lib` 约 54 MB（静态）；动态库 `wgpu_native.dll` 约 9 MB + 导入库 `wgpu_native.dll.lib` | CMake 只链接导入库/共享库；由 `caeliverse_rhi_copy_runtime` 在构建后复制 DLL 到可执行文件目录；头文件需定义 `WGPU_SHARED_LIBRARY` 才能按 `dllimport` 声明 |
+| WebGPU 测试/示例运行时找不到 `wgpu_native.dll` | 运行时 DLL 不在系统搜索路径，CMake 不会自动复制 IMPORTED 目标的 DLL | 模块 CMake 提供 `caeliverse_rhi_copy_runtime(<target>)`（Win32 POST_BUILD 复制，Unix 追加 BUILD_RPATH），示例与测试已调用 |
 
 ## 4. 验证缺口
 
@@ -67,3 +75,4 @@
 - 没有测试 `CaeliverseBase` 在非 MSVC 编译器（GCC/Clang）上的构建。
 - X11/Wayland/macOS/Android/iOS 后端尚无任何编译或运行验证；Web 未实现。
 - 新增触摸事件只有平台代码发出，尚无自动化测试覆盖。
+- `CaeliverseRHI`（WebGPU）仅 Windows x64 MSVC 编译/运行验证（设备创建 + 清屏帧循环）；Linux X11/Wayland、Android surface 分支未编译验证，macOS/iOS 未实现；无 GPU/软件适配器的环境会在测试中失败。

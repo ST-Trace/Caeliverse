@@ -11,6 +11,7 @@ enum class ErrorCode : std::uint8_t {
     UnsupportedPlatform,
     WindowCreationFailed,
     PlatformFailure,
+    GraphicsInitializationFailed, // 图形设备初始化失败 (surface / adapter / device / 交换链配置)
 };
 
 struct Error {

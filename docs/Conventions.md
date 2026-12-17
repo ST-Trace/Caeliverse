@@ -45,6 +45,7 @@
 | `docs/portability.md` | 跨平台结构、原生句柄与图形 API、Android APK 导出设计 |
 | `docs/Conventions.md` | 本文件 |
 | `CaeliverseBase/API.md` | CaeliverseBase 公共 API 与内部实现说明 |
+| `CaeliverseRHI/API.md` | CaeliverseRHI（WebGPU 设备层）公共 API、wgpu-native 接入与内部实现说明 |
 
 ## 3. C++ 风格与边界
 
