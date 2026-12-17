@@ -9,6 +9,7 @@ enum class NativePlatform : std::uint8_t {
     Win32,
     Android,
     macOS,
+    iOS,
     X11,
     Wayland,
     Web,
@@ -22,6 +23,7 @@ enum class NativePlatform : std::uint8_t {
 //   | Win32   | HWND                                     | HINSTANCE               | 0               |
 //   | Android | ANativeWindow*                           | nullptr                 | 0               |
 //   | macOS   | NSView* (contentView, 可挂 CAMetalLayer)  | NSWindow*               | 0               |
+//   | iOS     | UIView* (根视图, 可挂 CAMetalLayer)       | UIWindow*               | 0               |
 //   | X11     | nullptr                                  | Display*                | Window (XID)    |
 //   | Wayland | wl_surface*                              | wl_display*             | 0               |
 //   | Web     | canvas 句柄 (Emscripten, 预留)            | nullptr                 | 0               |

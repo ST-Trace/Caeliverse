@@ -8,7 +8,7 @@ Caeliverse is a cross-platform game engine designed from day one for a workflow 
 
 - **Classic lighting, plus real-time lighting.** Keep the battle-tested offline pipeline — light probes and lightmap baking — while also supporting real-time lighting. Both paths share one scene and renderer architecture.
 - **Mainstream libraries, freely trimmable.** Depend on proven, mainstream graphics and platform libraries (Vulkan, WebGPU, ANGLE, MoltenVK, and friends). Every backend and module is modular so you can include only what a project needs and strip the rest.
-- **Cross-platform by construction.** Windows, macOS, Linux, Android, and the Web are first-class targets. Game code is written once against a platform-neutral API; native handles and platform details stay behind the engine boundary.
+- **Cross-platform by construction.** Windows, macOS, Linux (X11 / Wayland, including FreeBSD), Android, iOS, and the Web are first-class targets. Game code is written once against a platform-neutral API; native handles and platform details stay behind the engine boundary.
 - **Native GPU handles, no hidden renderer lock-in.** The portability layer exposes native window handles for OpenGL, Vulkan, OpenGL ES (via ANGLE), WebGPU, and Metal (planned; MoltenVK as the Vulkan-to-Metal bridge until a native backend exists).
 - **AI-native collaboration.** Conventions and module API docs are treated as part of the source code. An agent should be able to read the docs, edit the right files, and verify with the build and tests using only minimal context.
 
@@ -21,7 +21,9 @@ Early development. The repository currently contains the CMake skeleton and the 
 | Build system (CMake 4+, C++26 presets) | Done |
 | `CaeliverseBase` public API (Window, Events, IME, NativeWindowHandle) | Done |
 | Win32 backend (Windows) | Implemented and tested |
-| macOS / Linux / Android / Web backends | Planned |
+| X11 / Wayland backends (Linux, FreeBSD) | Implemented, not yet compiled on target |
+| macOS (Cocoa) / iOS (UIKit) / Android (NDK) backends | Implemented, not yet compiled on target |
+| Web (Emscripten) backend | Planned |
 | Android APK export (GameActivity + Gradle + NDK) | Designed, not implemented |
 | Renderer / RHI (OpenGL, Vulkan, WebGPU, ...) | Not started |
 
@@ -35,7 +37,7 @@ Caeliverse/
 ├── CMakePresets.json            # msvc-x64 configure / debug / release presets
 ├── cmake/                       # Project CMake modules (FindZLIB.cmake, ...)
 ├── thirdparty/                  # Git submodule dependencies + CMake integration
-├── CaeliverseBase/              # Cross-platform portability layer
+├── CaeliverseBase/              # Cross-platform portability layer (Win32 tested; X11/Wayland, macOS, Android, iOS implemented but unverified)
 │   ├── API.md                   # Complete module API reference and implementation contract
 │   ├── include/Caeliverse/Base/ # Public headers (no platform types)
 │   ├── src/shared/              # Platform-independent code (UTF conversions)

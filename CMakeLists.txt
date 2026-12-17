@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 4.0)
 project(Caeliverse
     VERSION 0.1.0
     DESCRIPTION "AI Based GameEngine"
-    LANGUAGES CXX
+    LANGUAGES C CXX
 )
 
 # 全局语言标准: C++26

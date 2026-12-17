@@ -2,7 +2,8 @@
 
 > 模块：`CaeliverseBase/`（CMake 目标 `CaeliverseBase`，别名 `Caeliverse::Base`）。
 > 本文档是该模块公共 API 与内部实现契约的权威说明。**修改公共接口或行为时必须同步更新本文件。**
-> 当前实现平台：Windows（Win32）。完整跨平台设计见 `docs/portability.md`。
+> 当前已接入后端的平台：Windows（Win32，本机已构建测试）、Linux/FreeBSD（X11 + Wayland）、macOS（Cocoa）、Android（NDK android_app）、iOS（UIKit）。
+> 除 Win32 外其余后端尚未在对应平台编译/运行验证（本机缺 Linux/macOS/Android NDK 工具链）；Web（Emscripten）尚未实现。完整跨平台设计见 `docs/portability.md`。
 
 ## 1. 概述与全局约定
 
@@ -38,6 +39,29 @@
 - 窗口刚创建时不会推送初始状态事件（`Shown`、`Resized` 等），调用方用 getter 查询初始状态。
 - `CloseRequested` 只置 `ShouldClose()` 为真并入队，**不会销毁窗口**；由调用方决定 `Close()` 还是 `SetShouldClose(false)`。
 - 事件为值语义结构体 `Event`，无堆分配（`text` 内部字符串除外）。当前无 `WaitEvent` / 线程唤醒 API。
+
+### 1.5 平台后端支持矩阵
+
+| 平台 | 后端源文件 | 窗口系统 / 依赖 | 状态 | 说明 |
+|---|---|---|---|---|
+| Windows | `src/platform/win32/Win32Window.cpp` | Win32 (`user32` / `gdi32` / `imm32`) | **本机已构建测试** | 完整窗口功能与 IME（IMM32） |
+| Linux / FreeBSD 等 | `src/platform/linux/` | Xlib + wayland-client + wayland-protocols (生成 xdg-shell) + xkbcommon + pkg-config | 已实现，未编译验证 | 同时编译 X11 与 Wayland，运行时按 `XDG_SESSION_TYPE` / `WAYLAND_DISPLAY` / `DISPLAY` 选择并互相回落（XWayland 兜底）；FreeBSD 共用这两套后端 |
+| macOS | `src/platform/macos/MacWindow.mm` | Cocoa (ARC, Objective-C++) | 已实现，未编译验证 | 自带 NSWindow/NSView，非阻塞事件泵 |
+| Android | `src/platform/android/AndroidWindow.cpp` | NDK `android_native_app_glue.h`、`android`、`log` | 已实现，未编译验证 | 必须先在 `android_main` 调 `SetAndroidApp(android_app*)`；窗口由宿主 Activity 提供，恒全屏 |
+| iOS | `src/platform/ios/IosWindow.mm` | UIKit (ARC, Objective-C++) | 已实现，未编译验证 | 宿主需有 `UIApplicationDelegate`/Scene，在 UI 线程 `Window::Create`；恒全屏 |
+| Web | 未实现 | Emscripten | 计划 | `NativePlatform::Web` 仅预留 |
+
+通用约定与限制（所有非 Win32 后端）：
+
+- **IME 暂缓**：除 Win32 外均未接入系统输入法预编辑（不产生 `CompositionUpdated`）；普通文本仍通过 `TextInput` 上报（X11 `Xutf8LookupString`、Wayland xkb、macOS `NSEvent.characters`、Android `AKeyEvent_getUnicodeChar`、iOS 硬件键盘 `UIKey.characters`）。`SetTextInputEnabled` 仅保存开关状态，不影响普通文本。
+- **逻辑单位 / 缩放**：`scale = 物理像素 / 逻辑单位`。Win32 与 X11 以 96 DPI 为 1.0；macOS 以 point 为逻辑单位（`backingScaleFactor`）；iOS 以 point 为逻辑单位（`nativeScale`）；Android 以 dp 为逻辑单位（`density / 160`，注意不是 96 DPI 基准）；Wayland 使用输出整数缩放因子（1、2…，暂不支持分数缩放）。
+- **移动端（Android / iOS）**：恒全屏（`IsFullscreen()` 为真），忽略 `WindowDesc` 的尺寸 / 装饰 / 可缩放 / 全屏字段，`SetSize` / `Minimize` / `Maximize` / `SetFullscreen` 为 no-op；`IsVisible()` 反映窗口/表面是否可见。
+- **Wayland 协议限制**：`SetSize` 无客户端 resize 请求（no-op，尺寸由合成器 configure 决定）；`Show`/`Hide` 只更新状态与事件（xdg-shell 没有直接 map/unmap 请求，实际显示由渲染层附加 buffer 决定）；`Focus` 不能由客户端请求；`Restore` 无法解除最小化（无 unminimize 请求）；全屏/最大化状态以合成器 `configure` 为准。事件语义其余与 Win32 一致（非阻塞、关闭请求不自动销毁、初始事件丢弃）。
+- **X11**：依赖 EWMH 窗口管理器处理全屏/最大化/最小化；触摸暂未接入 XInput2（无 `Touch*` 事件）；`IsVisible` 由 Map/Unmap 跟踪。
+- **macOS**：未接入 IME 输入上下文（不能输入中文组合）；触控板触摸 `Touch*` 的坐标为把 `NSTouch` 归一化位置映射到视图尺寸的近似值；`Moved` 使用主屏左上角为原点的全局逻辑坐标。滚轮/精确滚动换算为近似“格”。
+- **Android**：`Window::Create` 会等待 `android_app` 收到原生窗口后才返回；表面失效期间 `NativeHandle()` 返回零值；`SurfaceLost` / `SurfaceRestored` 仅在真实 `TERM_WINDOW` / 重新 `INIT_WINDOW` 时发出。键盘/触摸为原生 `AInputEvent`；仅基础鼠标（左键/移动/滚轮）。
+- **iOS**：需 iOS 13.4+（硬件键盘 `UIKey`）；无 `SurfaceLost` / `SurfaceRestored`；失焦时对未完成触摸补发 `TouchCancelled`。
+- 非 Win32 平台共用 `src/shared/WindowCommon.cpp` 的公共语义实现与 `src/shared/WindowBackend.hpp` 的 `PlatformBackend` 接口；平台差异只出现在 `src/platform/**`。
 
 ## 2. 公共类型
 
@@ -97,10 +121,11 @@ Base 与后续 RHI 之间唯一的窗口 / 表面交接点；图形 API 的 surf
 | 平台 | `platform` | `window` | `display` | `windowId` |
 |---|---|---|---|---|
 | Win32（已实现） | `Win32` | `HWND` | `HINSTANCE` | 0 |
-| Android（计划） | `Android` | `ANativeWindow*` | nullptr | 0 |
-| macOS（计划） | `macOS` | `NSView*`（contentView） | `NSWindow*` | 0 |
-| X11（计划） | `X11` | nullptr | `Display*` | `Window`（XID） |
-| Wayland（计划） | `Wayland` | `wl_surface*` | `wl_display*` | 0 |
+| Android（已实现） | `Android` | `ANativeWindow*` | nullptr | 0 |
+| macOS（已实现） | `macOS` | `NSView*`（contentView） | `NSWindow*` | 0 |
+| iOS（已实现） | `iOS` | `UIView*`（根视图） | `UIWindow*` | 0 |
+| X11（已实现） | `X11` | nullptr | `Display*` | `Window`（XID） |
+| Wayland（已实现） | `Wayland` | `wl_surface*` | `wl_display*` | 0 |
 | Web（计划） | `Web` | canvas 句柄 | nullptr | 0 |
 
 - 仅在窗口打开且原生表面有效时有效；`Close()`、移动后或 Android `SurfaceLost` 期间为零值 / `window == nullptr`。
@@ -147,6 +172,10 @@ struct Event {
 | `MouseMoved` | `x, y, deltaX, deltaY, modifiers` | 鼠标移动；`deltaX/deltaY` 为相对上次已知位置的逻辑坐标增量。进入客户区后第一条移动事件之前会先发 `MouseEntered`，该条 `delta` 为 0 |
 | `MouseWheel` | `x, y, deltaX, deltaY, modifiers` | 滚轮；`deltaX/deltaY` 以“格”为单位（1.0 = 一格，`WHEEL_DELTA=120`）；`deltaY > 0` 表示向上 / 远离用户滚动；`x/y` 为光标客户端逻辑坐标 |
 | `MouseEntered` / `MouseExited` | — | 鼠标进入 / 离开客户区（无按键事件自动捕获语义；移出后 `delta` 基准重置） |
+| `TouchBegan` | `touchId, x, y, pressure, modifiers` | 手指/触控点按下（逻辑坐标）；`touchId` 在同一触摸生命周期内稳定；`pressure` 为 0..1，平台不支持时为 0 |
+| `TouchMoved` | `touchId, x, y, deltaX, deltaY, pressure, modifiers` | 触摸移动；`deltaX/deltaY` 为相对该触点上次逻辑坐标的增量（无基准时为 0） |
+| `TouchEnded` | `touchId, x, y, modifiers` | 触摸抬起 |
+| `TouchCancelled` | `touchId, x, y, modifiers` | 触摸被系统取消（失焦、Android `ACTION_CANCEL`、Wayland cancel 等） |
 
 事件推送顺序遵循原生消息顺序；同一原生消息可能产生多个事件（如 `WM_SIZE(SIZE_MAXIMIZED)` 依次可能产生 `Restored`、`Maximized`、`Resized`）。
 
@@ -162,7 +191,7 @@ struct Event {
 | `fullscreen` | `bool` | `false` | 创建时即进入无边框全屏 |
 | `visible` | `bool` | `true` | 创建后是否立即显示；false 时保持隐藏 |
 
-Win32 下创建位置为主显示器工作区居中；移动端忽略尺寸 / 装饰 / 缩放并始终全屏。
+Win32 下创建位置为主显示器工作区居中；X11 / Wayland / macOS 默认居中或由窗口管理器 / 合成器摆放；移动端忽略尺寸 / 装饰 / 缩放并始终全屏。Android / iOS 的 `WindowDesc::title` 仅作视图控制器标题（基本不可见），Wayland 写入 `xdg_toplevel` title 与 app_id `caeliverse`。
 
 ### 2.6 Window（`Window.hpp`）
 
@@ -218,12 +247,23 @@ private:
 | `void SetFullscreen(bool fullscreen)` | `fullscreen`：`true` 进入全屏，`false` 退出 | 无 | 切换无边框全屏：进入时保存窗口样式与位置并在当前（最近）显示器上铺满；退出时恢复保存的样式、扩展样式与位置 / 显示状态；幂等（状态相同或窗口未打开时无操作）。会触发 `Resized`（Win32 经 `WM_SIZE`），不单独推送 `Minimized/Maximized` |
 | `void Close()` | — | 无 | 立即销毁原生窗口（Win32 `DestroyWindow`），幂等。成功销毁后：`IsOpen()==false`、`ShouldClose()==true`，窗口状态复位；**不清空事件队列**，之后仍可 `PollEvent` 取出队列中剩余事件。若在非创建线程调用则 win32 静默返回；`DestroyWindow` 失败也返回且窗口保持打开。对已关闭对象再次调用只置 `ShouldClose()` 为真 |
 
+非 Win32 平台差异（其余行为一致）：
+
+| 平台 | `SetTitle` | `SetSize` | `Focus` / `Minimize` / `Maximize` / `Restore` | `SetFullscreen` | `Close` |
+|---|---|---|---|---|---|
+| Linux X11 | `XStoreName` + `_NET_WM_NAME` | `XResizeWindow`（最大化/全屏时忽略） | EWMH / `XIconifyWindow` / `XSetInputFocus`；状态变化由 WM 属性与 ConfigureNotify 驱动 | `_NET_WM_STATE_FULLSCREEN` | 销毁 X 窗口并关闭 Display |
+| Linux Wayland | `xdg_toplevel_set_title` | no-op（协议无客户端 resize） | 仅 `Minimize` / `Maximize` / `Restore` 调用 xdg_toplevel 请求，`Focus` no-op；状态来自 configure | `xdg_toplevel_set/unset_fullscreen`（异步 configure） | 销毁 surface 并断开连接 |
+| macOS | `NSWindow.title` | `setContentSize:` | `makeKeyAndOrderFront` / `miniaturize` / `zoom` / `deminiaturize` | `toggleFullScreen:`（异步，由代理通知更新） | `orderOut` + `close`，释放视图/委托 |
+| Android / iOS | 仅存标题（Android 无窗口标题；iOS 设 `UIViewController.title`） | no-op | no-op（恒全屏） | no-op | Android 解绑 `android_app` 回调；iOS 隐藏并释放窗口/控制器 |
+
 #### 2.6.4 文本输入 / IME
 
 | 函数 | 输入 | 返回 | 用途与行为 |
 |---|---|---|---|
 | `void SetTextInputEnabled(bool enabled)` | `enabled`：是否启用系统输入法 | 无 | 默认启用。**关闭**：取消与窗口的 IME 上下文关联（Win32 `ImmAssociateContext(hwnd, nullptr)`，保存返回的 HIMC），清零未完成代理对，若存在预编辑串则发一条 `CompositionUpdated`（`text=""`, `cursor=0`）；之后中文输入法不再拦截按键，游戏 WASD 等按键不会被吞，但普通字符仍经 `WM_CHAR → TextInput` 上报。**启用**：重新关联之前保存的 HIMC，若为空则 `ImmCreateContext` 新建后关联。与当前状态相同或无窗口时 no-op |
 | `bool IsTextInputEnabled() const noexcept` | — | 当前是否启用输入法；空对象返回 `false` | 查询文本输入开关 |
+
+> 非 Win32 平台目前只实现普通文本的 `TextInput` 上报，未接入系统 IME 预编辑/候选窗，因此不会产生 `CompositionUpdated`；`SetTextInputEnabled` 只更新查询状态（详见 1.5）。
 
 #### 2.6.5 状态查询
 
@@ -248,6 +288,14 @@ private:
 
 > 注意：`IsMinimized` / `IsMaximized` 与 Windows `<windowsx.h>` 中的同名函数宏冲突。`Window.hpp` 与 Win32 实现均主动 `#undef` 了这两个宏，因此包含顺序不影响使用，但调用方不应再依赖这两个 Windows 宏。
 
+### 2.7 Android 扩展入口（`Android.hpp`）
+
+仅 Android 构建提供实现：
+
+| 函数 | 输入 | 返回 | 用途与行为 |
+|---|---|---|---|
+| `void SetAndroidApp(void* androidApp) noexcept` | 宿主 `android_main` 收到的 `android_app*`（void* 传入）；`nullptr` 解除关联 | 无 | 在 `Window::Create` 之前调用（UI 线程），把 NDK `android_native_app_glue` 的 `android_app` 交给 Base。Base 在其上链式安装 `onAppCmd` / `onInputEvent`（保留并转发原有回调），从 `app->window` / `ALooper` / `AInputEvent` 取得窗口、生命周期与输入。`Window::Close` 会恢复原回调但保留 `android_app` 关联，可再次 `Create`。未调用就 `Create` 返回 `UnsupportedPlatform`。 |
+
 ## 3. 内部实现说明（维护 / 扩展用）
 
 ### 3.1 文件地图
@@ -261,10 +309,20 @@ private:
 | `include/Caeliverse/Base/Event.hpp` | `EventType`、`Event` |
 | `include/Caeliverse/Base/Window.hpp` | `WindowDesc`、`Window` 声明 |
 | `src/shared/Utf.hpp/.cpp` | `Caeliverse::Base::Detail`：UTF-16 ↔ UTF-8、`AppendUtf8CodePoint`；非法输入替换 U+FFFD，拒绝过长编码、代理码点与越界码点 |
-| `src/platform/win32/Win32Window.cpp` | Win32 `Window::Impl` 与全部 `Window` 成员实现 |
+| `src/shared/WindowBackend.hpp` | 非 Win32 后端共用 `WindowState`（队列/标志/尺寸/DPI）、`PlatformBackend` 接口、`PushUtf8Text` |
+| `src/shared/WindowCommon.cpp` | 非 Win32 平台的 `Window::Impl` 与全部 `Window` 成员公共实现（Create/事件轮询/窗口控制/状态查询/Close） |
+| `src/platform/win32/Win32Window.cpp` | Win32 `Window::Impl` 与全部 `Window` 成员实现（独立实现，保留原行为） |
+| `src/platform/linux/LinuxDispatch.cpp` | Linux/BSD 运行时选择: `XDG_SESSION_TYPE` / `WAYLAND_DISPLAY` / `DISPLAY`，失败时相互回落 |
+| `src/platform/linux/X11Window.cpp` | Xlib 后端 + EWMH + XIM/XIC 文本翻译 |
+| `src/platform/linux/WaylandWindow.cpp` | wayland-client + 生成的 xdg-shell 协议 + xkbcommon；键盘自动重复、鼠标、触摸、输出整数缩放 |
+| `src/platform/linux/EvdevKeys.hpp` | evdev 键码 → 物理 `Key`（Wayland 与 X11 `keycode-8` 共用） |
+| `src/platform/macos/MacWindow.mm` | Cocoa NSWindow/NSView/委托后端 (ARC) |
+| `src/platform/android/AndroidWindow.cpp` | NDK `android_app` 后端；定义 `SetAndroidApp`，处理生命周期/表面/键鼠/触摸 |
+| `src/platform/ios/IosWindow.mm` | UIKit UIWindow/UIView 后端 (ARC)，触摸与硬件键盘 |
 | `examples/window_demo.cpp` | `CaeliverseWindowDemo`：手动演示 / 冒烟（Esc 关闭、F11 全屏、T 切换文本输入） |
 | `tests/win32/window_tests.cpp` | `CaeliverseBaseWindowTests`：隐藏窗口 + `PostMessage` 自动化测试 |
-| `CMakeLists.txt` | 按平台选源文件；Win32 私有链接 `user32 gdi32 imm32`；定义 `CAELIVERSE_BUILD_EXAMPLES/TESTS` 目标 |
+| `CMakeLists.txt` | 按平台选源文件；Win32 私有链接 `user32 gdi32 imm32`；Linux/BSD 用 pkg-config 找 wayland-client/xkbcommon/wayland-protocols 并生成 xdg-shell；Android 链接 `android log`；Apple 启用 OBJCXX + ARC 并链接 Cocoa/UIKit；定义 `CAELIVERSE_BUILD_EXAMPLES/TESTS` 目标 |
+| `include/Caeliverse/Base/Android.hpp` | Android 专用扩展入口 `SetAndroidApp` |
 
 ### 3.2 Win32 后端焦点逻辑
 
@@ -281,13 +339,16 @@ private:
 - **全屏**：进入时保存 `WINDOWPLACEMENT` / `GWL_STYLE` / `GWL_EXSTYLE`，改样式为 `WS_POPUP` 并铺满最近显示器；退出时恢复样式与 placement（隐藏窗口恢复为 `SW_HIDE`）并 `SWP_FRAMECHANGED`。
 - **关闭**：`WM_CLOSE` 置 `_shouldClose=true` 并发 `CloseRequested`，不调用 `DefWindowProcW`（不自动销毁）；`WM_DESTROY` 仅将 `_open=false, _focused=false`；真正销毁由 `Window::Close()` 的 `DestroyWindow` 完成。
 
-### 3.3 新增平台后端的契约
+### 3.3 平台后端契约与实现结构
 
-1. 在 `src/platform/<platform>/` 放置后端 `.cpp`，并在 `CaeliverseBase/CMakeLists.txt` 对应平台分支加入源文件与 PRIVATE 系统库。
-2. 提供 `struct Window::Impl` 定义及全部非内联 `Window` 成员：`Create`、析构、移动构造 / 移动赋值（当前 `= default` 定义在 Win32 源文件中，新后端需自行提供，或后续抽到 `src/shared/Window.cpp`）、`PollEvent`、`PollEvents`、所有窗口控制 / 输入开关 / 状态查询 / `NativeHandle`。
-3. 遵守第 1、2 节全部语义：逻辑 / 物理单位、DPI `scale`、UTF-8、非阻塞轮询、初始事件丢弃、移动后空状态、关闭后队列保留、线程约束、`CloseRequested` 不自动销毁。
-4. 平台差异只能出现在 `src/platform/**`；公共头文件保持零平台依赖。移动端：`ANativeWindow*` 放 `window`；表面失效时先发 `SurfaceLost` 并使句柄失效，重建后发 `SurfaceRestored` 与 `Resized`；`WindowDesc` 尺寸 / 装饰字段忽略。
-5. 同步更新本文件、`docs/portability.md`、`docs/Current.md`，并增加对应平台测试。
+1. **Win32** 保持 `src/platform/win32/Win32Window.cpp` 独立实现；**非 Win32** 统一走 `src/shared/WindowCommon.cpp`：
+   - `WindowState` 保存事件队列、可见/焦点/最小化/最大化/全屏/文本输入标志、逻辑与物理尺寸、`scale`，初始 `_creating = true` 时 `PushEvent` 丢弃创建期事件。
+   - 各后端实现 `PlatformBackend` 与 `CreatePlatformBackend(WindowState&, const WindowDesc&)`；公共层负责参数校验、转发、关闭后的状态复位以及 `NativeHandle()` 的失效判断。
+2. 后端只允许在 `src/platform/<platform>/` 使用平台头文件与 `#ifdef`；公共头不出现平台类型或平台宏。新增平台需要在 `CaeliverseBase/CMakeLists.txt` 加分支并在工厂函数中提供实现（Linux 工厂在 `LinuxDispatch.cpp`，其余在后端源文件内）。
+3. 遵守第 1、2 节语义：逻辑/物理单位、`scale`、UTF-8、非阻塞轮询、创建期事件丢弃、移动后空状态、关闭后队列保留、`CloseRequested` 不自动销毁；平台原生失败安全 no-op。
+4. 移动端：`WindowDesc` 尺寸/装饰/缩放字段忽略且恒全屏；Android 表面失效时发 `SurfaceLost` 并使 `NativeHandle()` 为零，重建后发 `SurfaceRestored` 与 `Resized`；`IsFullscreen()` 恒为真。
+5. Android 后端依赖宿主传入 `android_app*`（`SetAndroidApp`）；iOS 后端依赖宿主提供已启动的 `UIApplication` 与（iOS 13+）已连接的 `UIWindowScene`。两者都不自带 `UIApplicationMain`/`android_main`。
+6. 同步更新本文件、`docs/portability.md`、`docs/Current.md`；修改事件或平台行为时在 `docs/Question.md` 记录限制。新增平台需在可用环境编译并通过对应测试后再标记为已验证。
 
 ### 3.4 构建与测试命令
 
@@ -300,3 +361,5 @@ ctest --test-dir build/msvc-x64 -C Release --output-on-failure
 ```
 
 当前 Win32 测试覆盖（隐藏窗口 + `PostMessage`，共 10 组）：非法参数、创建与句柄 / 非阻塞轮询、键盘（含 `repeat`、扩展键、小键盘、`VK_PROCESSKEY` 过滤）、文本（BMP 中文、代理对 → 4 字节 UTF-8、`WM_IME_CHAR`、控制字符过滤）、文本输入开关、鼠标（进入 / 连续移动与增量 / 按键 / 滚轮）、关闭请求与幂等关闭、`SetSize`、全屏切换、移动语义。IME 真实输入法与 DPI 多屏场景仍需人工验证。
+
+非 Win32 后端的构建依赖：Linux/FreeBSD 需要 `pkg-config`、`libx11-dev`（或等价）、`wayland-client`、`wayland-protocols`、`wayland-scanner`、`libxkbcommon-dev`；macOS 需要 Xcode 命令行工具（Cocoa、Objective-C++ ARC）；iOS 需要 Xcode iOS SDK；Android 需要 NDK（`ANDROID_NDK` 下含 `sources/android/native_app_glue`）。这些后端尚未在本机编译验证，仅完成代码与 CMake 接入。

@@ -1,6 +1,6 @@
 # Caeliverse 当前进度
 
-> 最后更新：2026-12-16。对应代码状态以 `git status` / `git log` 为准；当前窗口功能版本已提交一次并推送到 `origin/main`（SSH）。
+> 最后更新：2026-12-17。对应代码状态以 `git status` / `git log` 为准；本轮跨平台窗口后端改动尚未提交。
 
 ## 1. 已完成
 
@@ -75,6 +75,17 @@
 - 特殊处理：`cmake/FindZLIB.cmake` 让 libpng 复用 zlib-ng 的 `ZLIB::ZLIB`；libjpeg-turbo 因上游禁止 `add_subdirectory()` 改用 `ExternalProject_Add()` 独立构建并按配置导入 `jpeg-static`（仅核心 libjpeg API；TurboJPEG 内嵌自有 zlib，与 zlib-ng 链接会重复符号，故关闭）；Jolt 关闭 GPU compute（DX12/VK/MTL）只保留 CPU compute；asio 手写 INTERFACE target。
 - 已验证：Debug 与 Release 构建均通过（包含全部第三方库与多配置 libjpeg-turbo），CTest 通过；另用临时 smoke 用例编译链接全部 `Caeliverse::*` 依赖通过后已移除。本机未装 NASM，libjpeg-turbo 当前为纯 C 实现。
 
+### 1.7 跨平台窗口后端 (2026-12-17)
+
+- 非 Win32 平台抽取共享层：`src/shared/WindowBackend.hpp`（`WindowState`、`PlatformBackend` 接口、`PushUtf8Text`）与 `src/shared/WindowCommon.cpp`（全部 `Window` 公共语义实现，移动语义 `= default`）；Win32 保留原独立实现，未改动行为。
+- 公共 API 扩展：`EventType` 新增触摸事件 `TouchBegan / TouchMoved / TouchEnded / TouchCancelled`，`Event` 新增 `touchId`、`pressure`；`NativePlatform` 新增 `iOS`；新增 `include/Caeliverse/Base/Android.hpp`（`SetAndroidApp(void* android_app)`，仅 Android 定义）；根 `CMakeLists.txt` 启用 `C` 语言（Wayland 生成的协议源码需要）。
+- **Linux / FreeBSD** (`src/platform/linux/`)：`LinuxDispatch.cpp` 按 `XDG_SESSION_TYPE` / `WAYLAND_DISPLAY` / `DISPLAY` 选择并互相回落（XWayland 兜底）；`X11Window.cpp`（Xlib、EWMH、XIM/XIC 普通文本、鼠标/滚轮、无触摸、无 IME 组合）；`WaylandWindow.cpp`（wayland-client + 生成的 xdg-shell 协议 + xkbcommon；键盘/鼠标/触摸、客户端自动重复、整数输出缩放；`SetSize`/`Focus` 等协议限制 no-op）；`EvdevKeys.hpp` 共用物理键映射。CMake 使用 pkg-config 查找 wayland-client / xkbcommon / wayland-protocols，并用 wayland-scanner 生成 xdg-shell。
+- **macOS** (`src/platform/macos/MacWindow.mm`)：Cocoa NSWindow/NSView + 委托；非阻塞 `nextEventMatchingMask:untilDate:distantPast`；键盘 keyCode→`Key`、`characters`→`TextInput`、鼠标/滚轮、`NSTouch` 触控板触摸（归一化近似坐标）、最小化/缩放/全屏、backing scale；无 IME。CMake 启用 OBJCXX + ARC，链接 Cocoa。
+- **Android** (`src/platform/android/AndroidWindow.cpp`)：通过 `SetAndroidApp(android_app*)` 链式挂接 `onAppCmd`/`onInputEvent`；`ALooper_pollOnce(0, ...)` 非阻塞；处理 `INIT_WINDOW`/`TERM_WINDOW` → `SurfaceLost`/`SurfaceRestored`、焦点、尺寸/密度变化、`AKeyEvent`（物理键 + Unicode 文本）、`AMotionEvent` 触摸多点与基础鼠标；恒全屏；无 IME/Gradle 外壳。CMake 需要 NDK 的 `native_app_glue.h`，链接 `android log`。
+- **iOS** (`src/platform/ios/IosWindow.mm`)：UIKit `UIWindow` + 根 `UIView` + `UIViewController`，宿主需自带 `UIApplicationMain`/Scene；多点触摸、硬件键盘（`UIPress`/`UIKey` HID usage）、生命周期焦点、布局/缩放；恒全屏；无软键盘/IME、无 SurfaceLost。CMake 链接 UIKit。
+- 尚未实现：Web (Emscripten) 后端；非 Win32 平台 IME；X11 触摸 (XInput2)；Wayland fractional-scale / text-input / xdg-decoration。
+- 验证：本机仅能验证 Win32，Debug/Release 构建与 CTest 通过；其余 5 个后端（X11/Wayland、macOS、Android、iOS）**均未在对应平台编译验证**。API 与平台约定已同步到 `CaeliverseBase/API.md`、`docs/portability.md`、`docs/Question.md`。
+
 ## 2. 当前环境
 
 - Windows，CMake 4.5.1，Visual Studio 18 2026 BuildTools，MSVC 14.52（`/std:c++latest` 下 `__cplusplus = 202400L`）。
@@ -82,15 +93,16 @@
 
 ## 3. 尚未完成
 
-- 平台后端：macOS（Cocoa）、Linux（X11/Wayland）、Web（Emscripten）、Android 均未实现；CMake 在这些平台会直接 `FATAL_ERROR`。
-- Android：`platform/android/` Gradle 工程、`CaeliverseBase/src/platform/android/` 源码、`ANativeWindow` 表面失效/重建、`InputConnection` IME 桥接尚未开始。
-- IME：仅验证了消息路径与上屏路径；真实中文输入法组合、候选窗跟随光标未验证/未实现；TSF 替代 IMM32 未做。
-- 其他窗口能力：无边框拖拽/边缘缩放、触摸事件、剪贴板、文件拖放、多显示器、光标形状等。
-- 渲染 / RHI 尚未开始（Base 只提供原生句柄）。
+- 平台后端验证：X11/Wayland、macOS、Android、iOS 代码已实现并接入 CMake，但均未在对应平台编译/运行验证；Web (Emscripten) 未实现。
+- Android：`platform/android/` Gradle 工程与 APK 外壳尚未创建；IME/软键盘（`InputConnection`）桥接未实现。
+- 非 Win32 平台 IME：全部暂缓（仅普通键盘文本）；X11 触摸 (XInput2) 未接入；Wayland 的 text-input / fractional-scale / xdg-decoration 未实现。
+- IME（Win32）：仅验证了消息路径与上屏路径；真实中文输入法组合、候选窗跟随光标未验证/未实现；TSF 替代 IMM32 未做。
+- 其他窗口能力：无边框拖拽/边缘缩放、剪贴板、文件拖放、多显示器、光标形状等。
+- 渲染 / RHI / 2D 绘制层尚未开始（Base 只提供原生句柄）。
 
 ## 4. 建议的下一步
 
-1. 确认 `Question.md` 中的待决项（WebGPU 绑定选择、macOS 路线、Linux 后端范围等）。
-2. 补齐平台抽象接口后先实现一个非 Win32 后端（建议 Linux/X11 或 macOS Cocoa）验证跨平台 API 是否成立。
-3. 在装了 NDK/JDK 的环境中搭好 `platform/android/` Gradle 外壳并跑通 APK 导出。
+1. 在各自平台环境先编译验证新后端：Linux (X11/Wayland) → macOS → 装了 NDK 的 Android → iOS，并补对应平台测试。
+2. 确认后续 2D 绘制层方案（GPUI 概念、retained/dirty-rect、FreeType、插值算法）与 RHI 后端优先级；当前无渲染层。
+3. 再按需补 Web (Emscripten) 后端与非 Win32 IME。
 4. 按“先读 `API.md` → 改代码 → 同步文档 → 构建测试”的流程继续迭代，不自动提交。

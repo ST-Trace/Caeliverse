@@ -4,7 +4,7 @@
 
 ## 1. 项目定位
 
-- 自研游戏引擎，目标是在一套统一的 C++ 代码上跨平台运行：桌面端（Windows / macOS / Linux）、移动端（Android，后续可扩展 iOS）以及 Web。
+- 自研游戏引擎，目标是在一套统一的 C++ 代码上跨平台运行：桌面端（Windows / macOS / Linux / FreeBSD 等类 Unix）、移动端（Android / iOS）以及 Web。
 - 当前阶段只做**基础层**，不包含渲染器、输入映射（Action/按键绑定）、UI 和资源系统。
 - 第三方依赖统一放在根目录 `thirdparty/` 下，以 git submodule 固定在稳定 release tag，由 `thirdparty/CMakeLists.txt` 统一接入（清单与 target 见 `thirdparty/README.md`）；自写 CMake 模块放 `cmake/`。
 
@@ -78,7 +78,7 @@ Caeliverse/
 ### 3.3 Linux 后端目标（Wayland 必须，兼容 X11）
 
 - **Wayland 必须支持**，作为现代 Linux 桌面（GNOME/KDE 等）的默认主会话；**同时兼容 X11（X Window）**，两个后端共用同一套公共 API 与事件语义。
-- 运行时按 `XDG_SESSION_TYPE`（或 `WAYLAND_DISPLAY` / `DISPLAY` 可用性）选择后端，不要求用户改代码；游戏层不出现任何后端 `#ifdef`。同一目标 `CaeliverseBase` 内按 `src/platform/linux/wayland/` 与 `src/platform/linux/x11/` 分目录实现。
+- 运行时按 `XDG_SESSION_TYPE`（或 `WAYLAND_DISPLAY` / `DISPLAY` 可用性）选择后端，不要求用户改代码；游戏层不出现任何后端 `#ifdef`。同一目标 `CaeliverseBase` 内由 `src/platform/linux/` 下的 `WaylandWindow.cpp` 与 `X11Window.cpp` 实现，`LinuxDispatch.cpp` 负责选择与回落；FreeBSD 等类 Unix 系统共用这两套后端。
 - **Wayland 后端**：xdg-shell（窗口创建、全屏/最大化/最小化、配置与尺寸变更）；`wl_seat` 处理指针/键盘/触摸；`text-input-v3`（及 input-method）处理 IME 预编辑/提交/光标矩形；读取 `wl_output` 的 scale 及 `wp_fractional_scale_v1`（分数缩放）计算逻辑/物理尺寸；窗口装饰通过 xdg-decoration 或客户端自绘（默认服务端装饰优先）。
 - **X11 后端**：Xlib 或 xcb；EWMH/ICCCM 处理全屏/最大化/状态与 `_NET_WM_SYNC_REQUEST`；XKB 提供物理键码与修饰键；XIM 处理 IME。
 - 原生句柄：Wayland 为 `wl_display*` + `wl_surface*`；X11 为 `Display*` + `Window`(XID)。渲染侧分别对应 Vulkan `VkWaylandSurfaceCreateInfoKHR` / `VkXlibSurfaceCreateInfoKHR`（或 `VkXcbSurfaceCreateInfoKHR`）、OpenGL EGL（Wayland）/ GLX 或 EGL（X11）、WebGPU 的 Wayland/Xlib surface source。
@@ -108,4 +108,4 @@ Caeliverse/
 
 - 渲染器、RHI 本体、窗口内软件绘制。
 - 无边框窗口拖拽/边缘缩放命中、触摸扩展、剪贴板、文件拖放、多显示器枚举、光标形状。
-- 原生 Metal 后端、iOS 后端、真实中文输入法的候选窗跟随（后续做）。
+- 原生 Metal 后端、Web (Emscripten) 后端、真实中文输入法的候选窗跟随（后续做）。

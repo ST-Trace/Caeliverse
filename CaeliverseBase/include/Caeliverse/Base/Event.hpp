@@ -40,6 +40,12 @@ enum class EventType : std::uint8_t {
     MouseWheel,      // deltaX/deltaY 为滚轮格数; deltaY 正值为向上/远离用户滚动; x/y 为光标位置
     MouseEntered,
     MouseExited,
+
+    // 触摸 (坐标为逻辑窗口坐标, 左上角为原点, 相对客户端区域)
+    TouchBegan,    // touchId, x, y, pressure
+    TouchMoved,    // touchId, x, y, deltaX, deltaY, pressure
+    TouchEnded,    // touchId, x, y
+    TouchCancelled, // touchId, x, y
 };
 
 // 统一事件对象。按 type 读取对应字段:
@@ -73,6 +79,10 @@ struct Event {
     MouseButton button = MouseButton::Unknown;
     float deltaX = 0.0f;
     float deltaY = 0.0f;
+
+    // 触摸
+    std::int32_t touchId = 0; // 平台触摸/指针标识 (同一指头整个生命周期保持稳定)
+    float pressure = 0.0f;    // 0..1, 平台不支持时为 0
 };
 
 } // namespace Caeliverse::Base

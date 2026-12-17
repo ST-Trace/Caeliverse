@@ -1,6 +1,6 @@
 # CaeliverseBase 跨平台结构与 Android APK 导出设计
 
-> 状态：Windows (Win32) 后端已实现；其余平台为结构设计，尚未实现。
+> 状态（2026-12-17）：Windows (Win32) 已实现并本机验证；X11 / Wayland（Linux 与 FreeBSD 等）、macOS、Android、iOS 后端代码已实现并接入 CMake，但尚未在对应平台编译验证；Web (Emscripten) 尚未实现。
 > 公共 API 头文件见 `CaeliverseBase/include/Caeliverse/Base/`，完整函数文档见 `CaeliverseBase/API.md`。
 
 ## 1. 分层原则
@@ -14,13 +14,14 @@ Caeliverse/
 ├── CaeliverseBase/
 │   ├── API.md                       # 公共 API 权威文档 (输入/返回/用途/行为)
 │   ├── include/Caeliverse/Base/     # 唯一公共 API 头文件
-│   ├── src/shared/                  # UTF 转换等平台无关实现
+│   ├── src/shared/                  # UTF 转换 + WindowBackend.hpp + WindowCommon.cpp (非 Win32 公共实现)
 │   ├── src/platform/
-│   │   ├── win32/                   # [已实现] Win32Window.cpp
-│   │   ├── android/                 # [计划] ANativeWindow + ALooper + 生命周期
-│   │   ├── cocoa/                   # [计划] macOS: NSApplication/NSWindow/NSView
-│   │   ├── linux/                   # [计划] X11 与 Wayland
-│   │   └── web/                     # [计划] Emscripten canvas
+│   │   ├── win32/                   # [已实现,已测试] Win32Window.cpp
+│   │   ├── android/                 # [已实现,未验证] AndroidWindow.cpp (android_app + glue)
+│   │   ├── ios/                     # [已实现,未验证] IosWindow.mm (UIKit)
+│   │   ├── macos/                   # [已实现,未验证] MacWindow.mm (Cocoa)
+│   │   └── linux/                   # [已实现,未验证] LinuxDispatch.cpp + X11Window.cpp + WaylandWindow.cpp (Linux/FreeBSD)
+│   │   # web/ 尚未实现
 │   ├── examples/                    # window_demo.cpp
 │   └── tests/                       # win32/window_tests.cpp
 ├── thirdparty/                      # ANGLE / Dawn(wgpu-native) / MoltenVK 等以后放这里
@@ -32,15 +33,26 @@ Caeliverse/
 ```cmake
 if(WIN32)
     list(APPEND CAELIVERSE_BASE_SOURCES src/platform/win32/Win32Window.cpp)
-elseif(ANDROID)
+else()
     list(APPEND CAELIVERSE_BASE_SOURCES
-        src/platform/android/AndroidWindow.cpp
-        src/platform/android/AndroidIme.cpp)
-    target_link_libraries(CaeliverseBase PRIVATE android log)
-elseif(APPLE)
-    # src/platform/cocoa/*.mm
-elseif(UNIX)
-    # src/platform/linux/x11/*.cpp + wayland/*.cpp (运行时按 XDG_SESSION_TYPE 选择)
+        src/shared/WindowBackend.hpp src/shared/WindowCommon.cpp)
+    if(ANDROID)
+        list(APPEND CAELIVERSE_BASE_SOURCES src/platform/android/AndroidWindow.cpp)
+        target_link_libraries(CaeliverseBase PRIVATE android log)
+    elseif(APPLE AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        list(APPEND CAELIVERSE_BASE_SOURCES src/platform/ios/IosWindow.mm)
+        target_link_libraries(CaeliverseBase PRIVATE "-framework UIKit")
+    elseif(APPLE)
+        list(APPEND CAELIVERSE_BASE_SOURCES src/platform/macos/MacWindow.mm)
+        target_link_libraries(CaeliverseBase PRIVATE "-framework Cocoa")
+    elseif(UNIX)
+        # X11 + Wayland, 运行时按 XDG_SESSION_TYPE / WAYLAND_DISPLAY / DISPLAY 选择并互相回落
+        list(APPEND CAELIVERSE_BASE_SOURCES
+            src/platform/linux/LinuxDispatch.cpp
+            src/platform/linux/X11Window.cpp
+            src/platform/linux/WaylandWindow.cpp)
+        # pkg-config: wayland-client, xkbcommon, wayland-protocols; wayland-scanner 生成 xdg-shell
+    endif()
 endif()
 ```
 
@@ -93,17 +105,18 @@ while (window.IsOpen() && !window.ShouldClose()) {
 | Win32 | `HWND` | `HINSTANCE` | 0 |
 | Android | `ANativeWindow*` | nullptr | 0 |
 | macOS | `NSView*` (contentView) | `NSWindow*` | 0 |
+| iOS | `UIView*` (根视图) | `UIWindow*` | 0 |
 | X11 | nullptr | `Display*` | `Window` (XID) |
 | Wayland | `wl_surface*` | `wl_display*` | 0 |
 | Web | canvas 句柄 | nullptr | 0 |
 
-| 图形 API | Win32 | Android | macOS | Linux | Web |
+| 图形 API | Win32 | Android | macOS / iOS | Linux / FreeBSD | Web |
 |---|---|---|---|---|---|
-| OpenGL | WGL: `GetDC(HWND)` | — | NSOpenGLContext(NSView) | GLX(`Display*`,`Window`) / EGL | WebGL (canvas) |
-| OpenGL ES | ANGLE/EGL + HWND | 原生 EGL + `ANativeWindow*` | ANGLE/EGL + NSView | ANGLE/EGL 或 native EGL | WebGL2 |
-| Vulkan | `VkWin32SurfaceCreateInfoKHR{HINSTANCE,HWND}` | `VkAndroidSurfaceCreateInfoKHR{ANativeWindow*}` | MoltenVK（NSView，Vulkan→Metal） | `VkXlibSurfaceCreateInfoKHR` / `VkWaylandSurfaceCreateInfoKHR` | —（用 WebGPU） |
-| Metal | — | — | NSView / CAMetalLayer（可先不写原生，靠 MoltenVK 走 Vulkan） | — | — |
-| WebGPU | `WGPUSurfaceSourceWindowsHWND` | `...AndroidNativeWindow` | CAMetalLayer（在 NSView 上创建） | Xlib / Wayland surface source | canvas |
+| OpenGL | WGL: `GetDC(HWND)` | — | macOS: NSOpenGLContext(NSView)；iOS 无桌面 GL | GLX(`Display*`,`Window`) / EGL | WebGL (canvas) |
+| OpenGL ES | ANGLE/EGL + HWND | 原生 EGL + `ANativeWindow*` | macOS: ANGLE/EGL + NSView；iOS: EAGL/EGL + UIView(CAMetalLayer/CALayer) | ANGLE/EGL 或 native EGL | WebGL2 |
+| Vulkan | `VkWin32SurfaceCreateInfoKHR{HINSTANCE,HWND}` | `VkAndroidSurfaceCreateInfoKHR{ANativeWindow*}` | macOS: MoltenVK（NSView，Vulkan→Metal）；iOS 暂无 MoltenVK 路线 | `VkXlibSurfaceCreateInfoKHR` / `VkWaylandSurfaceCreateInfoKHR` | —（用 WebGPU） |
+| Metal | — | — | macOS: NSView / CAMetalLayer（可先不写原生，靠 MoltenVK 走 Vulkan）；iOS: UIView.layer (CAMetalLayer) | — | — |
+| WebGPU | `WGPUSurfaceSourceWindowsHWND` | `...AndroidNativeWindow` | macOS: CAMetalLayer（在 NSView 上创建）；iOS: CAMetalLayer (UIView) | Xlib / Wayland surface source | canvas |
 
 - WebGPU 是必须项：建议在 `thirdparty/` 评估 Dawn 或 wgpu-native，RHI 用同一套 surface 接口封装。
 - ANGLE 只在 RHI 的 OpenGL ES 后端里使用，Base 不感知。
@@ -168,9 +181,7 @@ platform/android/                      # APK 外壳，不属于 CaeliverseBase
         └── res/                       # 图标、主题
 
 CaeliverseBase/src/platform/android/
-├── AndroidWindow.cpp                  # ALooper 轮询、APP_CMD_* 生命周期 -> Event
-├── AndroidIme.cpp                     # InputConnection / 软键盘 -> TextInput / CompositionUpdated
-└── AndroidInput.cpp                   # AInputEvent (按键/指针) -> Key / Mouse (Touch 以后扩展)
+└── AndroidWindow.cpp                  # [已实现,未验证] SetAndroidApp + ALooper 非阻塞轮询 + APP_CMD_* / AInputEvent -> Event (触摸/基础鼠标; IME 暂缓)
 ```
 
 `CaeliverseBase` 编译为静态库，最终链接进 `libmain.so`（或引擎总 `libcaeliverse.so`）；Gradle 负责把 `.so` 打进 APK。
@@ -185,8 +196,8 @@ CaeliverseBase/src/platform/android/
 | `APP_CMD_CONTENT_RECT_CHANGED` / `WINDOW_RESIZED` | `Resized`、`ScaleChanged` |
 | `APP_CMD_CONFIG_CHANGED` | 密度变化时 `ScaleChanged` |
 | `APP_CMD_DESTROY` / 返回键 | `CloseRequested`（`shouldClose()` 置真） |
-| `AInputEvent` 按键/指针 | `KeyDown/Up`、`Mouse*`（触摸事件后续扩展 `Touch*`） |
-| `InputConnection` 提交/预编辑 | `TextInput`、`CompositionUpdated` |
+| `AInputEvent` 按键/指针/触摸 | `KeyDown/Up`、`Mouse*`、`TouchBegan/Moved/Ended/Cancelled` |
+| `InputConnection` 提交/预编辑 | 暂缓未实现（IME 放在后续） |
 
 ### 4.5 导出 APK / AAB 的流程
 
@@ -244,12 +255,20 @@ APK 内关键内容：`lib/arm64-v8a/libmain.so`（含 CaeliverseBase 与引擎�
 |---|---|---|---|
 | macOS | Cocoa：主线程初始化 `NSApplication`，`NSWindow` + `NSView`；`nativeHandle` 给 NSView/NSWindow；Retina 下 `backingScaleFactor` 即 `scale` | `nextEventMatchingMask:untilDate:[NSDate distantPast]` 循环取出 `NSEvent` 并分发 | `Caeliverse.app` bundle（CMake `MACOSX_BUNDLE`，Info.plist，签名/公证） |
 | Linux X11 | Xlib/xcb + Xkb 键映射；`Display*` + `Window` | `XPending` + `XNextEvent` | 可执行文件 / AppImage / deb |
-| Linux Wayland | xdg-shell、wl_seat、text-input-v3（ibus/fcitx）；`wl_display*` + `wl_surface*`；与 X11 在运行时按 `XDG_SESSION_TYPE` 选择 | `wl_display_prepare_read` + `wl_display_read_events` + `wl_display_dispatch_pending`（非阻塞） | 同上 |
-| Web | Emscripten：`WindowDesc` 增加 canvas 选择；浏览器回调只入队，`pollEvents()` 出队；WebGL/WebGPU 用 canvas | 浏览器事件驱动（`emscripten_set_*_callback`），主循环用 `emscripten_set_main_loop` | 静态站点（.wasm/.js/.html） |
+| Linux / FreeBSD Wayland | xdg-shell、wl_seat、xkbcommon；`wl_display*` + `wl_surface*`；与 X11 运行时按 `XDG_SESSION_TYPE` / `WAYLAND_DISPLAY` 选择并互相回落；text-input-v3 暂缓 | `wl_display_prepare_read` + `poll(0)` + `wl_display_read_events` + `wl_display_dispatch_pending`（非阻塞，含客户端键盘自动重复） | 同上 |
+| iOS | UIKit：`UIWindow` + 根 `UIView`（可挂 CAMetalLayer）；`UIView*` + `UIWindow*`；恒全屏；宿主需自己 `UIApplicationMain` 与 Scene | 主运行循环派发 UIKit 回调，回调内直接入队 | `.app` / `.ipa` (Xcode) |
+| Web | Emscripten（暂未实现）：`WindowDesc` 增加 canvas 选择；浏览器回调只入队，`pollEvents()` 出队；WebGL/WebGPU 用 canvas | 浏览器事件驱动（`emscripten_set_*_callback`），主循环用 `emscripten_set_main_loop` | 静态站点（.wasm/.js/.html） |
 
 ## 6. 当前实现状态与限制
 
-- 已实现：Win32 窗口创建/销毁、非阻塞事件队列、窗口控制（尺寸/标题/显示隐藏/最小化/最大化/还原/全屏）、DPI Per-Monitor V2 与 `ScaleChanged`、物理键码 `Key`、UTF-8 文本输入（含代理对）、IME 预编辑/上屏（IMM32 默认组合窗 + 系统候选窗）、开关文本输入（`setTextInputEnabled`，关闭后输入法不吞游戏按键）、鼠标按键/移动/进出/滚轮、原生句柄。
-- Android / macOS / Linux / Web：仅完成公共 API 与 CMake/句柄契约设计，后端待实现。
+- **Win32（已本机验证）**：窗口创建/销毁、非阻塞事件队列、窗口控制（尺寸/标题/显示隐藏/最小化/最大化/还原/全屏）、DPI Per-Monitor V2 与 `ScaleChanged`、物理键码 `Key`、UTF-8 文本输入（含代理对）、IME 预编辑/上屏（IMM32 默认组合窗 + 系统候选窗）、开关文本输入（`setTextInputEnabled`，关闭后输入法不吞游戏按键）、鼠标按键/移动/进出/滚轮、原生句柄。
+- **X11（Linux/FreeBSD，未编译验证）**：Xlib 窗口、EWMH 状态请求（全屏/最大化/最小化）、Map/Unmap、焦点、配置/移动事件、evdev→Key、XIM/XIC 普通文本（无 IME 组合）、鼠标/滚轮（含后退/前进）；触摸暂未接入 XInput2。
+- **Wayland（Linux/FreeBSD，未编译验证）**：xdg-shell（configure/close）、wl_seat 键盘/指针/触摸、xkbcommon 文本与修饰键、客户端按键自动重复、整数输出缩放、滚轮离散/连续；`SetSize`/`Focus` 受协议限制 no-op、`Show/Hide` 仅状态事件、无 fractional-scale / text-input。
+- **macOS（未编译验证）**：Cocoa NSWindow/NSView、非阻塞 nextEvent 泵、键盘 keyCode→Key + characters 文本、鼠标/滚轮、NSTouch 触控板触摸（近似坐标）、全屏/最小化/缩放、backing scale；无 IME 组合。
+- **Android（未编译验证）**：`android_app`（通过 `SetAndroidApp`，与 `android_native_app_glue` 配套）、生命周期/表面失效重建、表面尺寸/密度缩放、物理键与 Unicode 文本、触摸多点、基础鼠标；无 IME/软键盘、无 Gradle 外壳。
+- **iOS（未编译验证）**：UIKit `UIWindow`/`UIView`、布局/缩放、多点触摸、硬件键盘（UIKey/HID）、前后台焦点、前后台切换取消触摸；无软键盘/IME、无 `SurfaceLost`。
+- **FreeBSD**：无独立后端；与 Linux 共用 X11 / Wayland 两份实现（CMake `UNIX` 分支同样生效），依赖 pkg-config 找到 libX11、wayland-client、wayland-protocols、xkbcommon。
+- **Web**：未实现。
 - IME 后续增强：TSF（替代 IMM32）、候选窗/组合窗跟随光标（需要 `setImeCursorRect` 之类接口）。
-- 无边框窗口的自定义拖拽/边缘缩放命中测试、触摸事件、剪贴板、文件拖放、多显示器枚举、光标形状等尚未实现。
+- 无边框窗口的自定义拖拽/边缘缩放命中测试、剪贴板、文件拖放、多显示器枚举、光标形状等尚未实现。
+- 触摸事件 `TouchBegan/Moved/Ended/Cancelled` 已加入公共 API 并由 Wayland/Android/iOS/macOS(触控板) 发出，尚无自动化测试。
