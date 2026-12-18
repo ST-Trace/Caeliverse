@@ -28,6 +28,9 @@ struct WindowDesc {
     bool decorated = true;
     bool fullscreen = false;
     bool visible = true;
+    // 仅 Web (Emscripten) 使用: 目标 <canvas> 的 CSS 选择器 (如 "#canvas")。
+    // 找不到且为简单 #id 选择器时会自动创建 <canvas>; 其他平台忽略该字段。
+    std::string_view canvasSelector = "#canvas";
 };
 
 // 跨平台窗口。公共 API 在所有平台上完全一致, 平台细节封装在实现 (.cpp) 背后。

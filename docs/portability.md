@@ -1,6 +1,7 @@
 # CaeliverseBase 跨平台结构与 Android APK 导出设计
 
-> 状态（2026-12-17）：Windows (Win32) 已实现并本机验证；X11 / Wayland（Linux 与 FreeBSD 等）、macOS、Android、iOS 后端代码已实现并接入 CMake，但尚未在对应平台编译验证；Web (Emscripten) 尚未实现。
+> 状态（2026-12-18）：Windows (Win32) 与 Web (Emscripten 7.0.5，无头 Edge 自动化测试) 已实现并验证；X11 / Wayland（Linux 与 FreeBSD 等）、macOS、Android、iOS 后端代码已实现并接入 CMake，但尚未在对应平台编译验证。
+> 测试统一使用 doctest（`thirdparty/doctest`）；示例与窗口测试内置 CPU 软件渲染场景（FreeType 文字光栅化 + Win32 GDI / Web canvas 2D 呈现）。
 > RHI：`CaeliverseRHI` 已实现 WebGPU（wgpu-native v29.0.1.1，非 submodule）的设备 / 交换链 / 清屏帧循环，Win32 已验证；其他平台见 §3。
 > 公共 API 头文件见 `CaeliverseBase/include/Caeliverse/Base/`，完整函数文档见 `CaeliverseBase/API.md`。
 
@@ -21,15 +22,16 @@ Caeliverse/
 │   │   ├── android/                 # [已实现,未验证] AndroidWindow.cpp (android_app + glue)
 │   │   ├── ios/                     # [已实现,未验证] IosWindow.mm (UIKit)
 │   │   ├── macos/                   # [已实现,未验证] MacWindow.mm (Cocoa)
-│   │   └── linux/                   # [已实现,未验证] LinuxDispatch.cpp + X11Window.cpp + WaylandWindow.cpp (Linux/FreeBSD)
-│   │   # web/ 尚未实现
-│   ├── examples/                    # window_demo.cpp
-│   └── tests/                       # win32/window_tests.cpp
+│   │   ├── linux/                   # [已实现,未验证] LinuxDispatch.cpp + X11Window.cpp + WaylandWindow.cpp (Linux/FreeBSD)
+│   │   └── web/                     # [已实现,无头 Edge 已验证] WebWindow.cpp (Emscripten <canvas> + HTML5 事件)
+│   ├── assets/                      # LiberationSansBold.ttf (SIL OFL 1.1, 软件渲染测试字体)
+│   ├── examples/                    # window_demo.cpp + software_scene.* + software_present_{win32,web,stub}.cpp (CPU 软件渲染场景)
+│   └── tests/                       # shared/software_scene_checks.hpp; win32/window_tests.cpp (doctest); web/web_tests.cpp + run_web_tests.py
 ├── CaeliverseRHI/                   # [已实现, Win32 已验证] WebGPU 设备层 (wgpu-native, 非 submodule)
 │   ├── include/Caeliverse/RHI/      # Device 等公共 API
 │   ├── src/webgpu/                  # WebGPU 后端 + 平台 surface 适配
 │   └── CMakeLists.txt               # find_package(WGPUNative)
-├── thirdparty/                      # 第三方 submodule（ANGLE / MoltenVK 等以后放这里；wgpu-native 不在此）
+├── thirdparty/                      # 第三方 submodule（含 freetype；wgpu-native 不在此，见 cmake/FindWGPUNative.cmake）
 └── docs/portability.md
 ```
 
@@ -50,6 +52,9 @@ else()
     elseif(APPLE)
         list(APPEND CAELIVERSE_BASE_SOURCES src/platform/macos/MacWindow.mm)
         target_link_libraries(CaeliverseBase PRIVATE "-framework Cocoa")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+        list(APPEND CAELIVERSE_BASE_SOURCES src/platform/web/WebWindow.cpp)
+        # 示例/测试产出 .html (+ .js + .wasm)，链接选项 -sALLOW_MEMORY_GROWTH=1 -sEXIT_RUNTIME=1
     elseif(UNIX)
         # X11 + Wayland, 运行时按 XDG_SESSION_TYPE / WAYLAND_DISPLAY / DISPLAY 选择并互相回落
         list(APPEND CAELIVERSE_BASE_SOURCES
@@ -113,7 +118,7 @@ while (window.IsOpen() && !window.ShouldClose()) {
 | iOS | `UIView*` (根视图) | `UIWindow*` | 0 |
 | X11 | nullptr | `Display*` | `Window` (XID) |
 | Wayland | `wl_surface*` | `wl_display*` | 0 |
-| Web | canvas 句柄 | nullptr | 0 |
+| Web | canvas CSS 选择器 (UTF-8 `char*`，如 `"#canvas"`) | nullptr | 0 |
 
 | 图形 API | Win32 | Android | macOS / iOS | Linux / FreeBSD | Web |
 |---|---|---|---|---|---|
@@ -121,7 +126,7 @@ while (window.IsOpen() && !window.ShouldClose()) {
 | OpenGL ES | ANGLE/EGL + HWND | 原生 EGL + `ANativeWindow*` | macOS: ANGLE/EGL + NSView；iOS: EAGL/EGL + UIView(CAMetalLayer/CALayer) | ANGLE/EGL 或 native EGL | WebGL2 |
 | Vulkan | `VkWin32SurfaceCreateInfoKHR{HINSTANCE,HWND}` | `VkAndroidSurfaceCreateInfoKHR{ANativeWindow*}` | macOS: MoltenVK（NSView，Vulkan→Metal）；iOS 暂无 MoltenVK 路线 | `VkXlibSurfaceCreateInfoKHR` / `VkWaylandSurfaceCreateInfoKHR` | —（用 WebGPU） |
 | Metal | — | — | macOS: NSView / CAMetalLayer（可先不写原生，靠 MoltenVK 走 Vulkan）；iOS: UIView.layer (CAMetalLayer) | — | — |
-| WebGPU | `WGPUSurfaceSourceWindowsHWND`（[已验证] `hinstance=display, hwnd=window`） | `...AndroidNativeWindow`（[代码已写, 模块暂未构建]） | macOS / iOS 需 `WGPUSurfaceSourceMetalLayer`（[未实现] 缺 CAMetalLayer 适配层） | `WGPUSurfaceSourceXlibWindow(display, windowId)` / `...WaylandSurface(display, window)`（[代码已写, 未验证]） | canvas（未实现） |
+| WebGPU | `WGPUSurfaceSourceWindowsHWND`（[已验证] `hinstance=display, hwnd=window`） | `...AndroidNativeWindow`（[代码已写, 模块暂未构建]） | macOS / iOS 需 `WGPUSurfaceSourceMetalLayer`（[未实现] 缺 CAMetalLayer 适配层） | `WGPUSurfaceSourceXlibWindow(display, windowId)` / `...WaylandSurface(display, window)`（[代码已写, 未验证]） | 浏览器 `navigator.gpu`（尚未接入；`CaeliverseRHI` 在 Emscripten 下跳过） |
 
 - WebGPU 是必须项：已确定使用 **wgpu-native**（Rust 版 wgpu 的 C API，`v29.0.1.1`），由 `CaeliverseRHI` 的 WebGPU 后端封装。**不以 git submodule 引入**（也不引入 Dawn / webgpu-headers）：`cmake/FindWGPUNative.cmake` 优先使用 `WGPUNative_ROOT`，否则把官方预编译 zip 下载到 `build/<preset>/_deps/wgpu-native/`（SHA256 校验，不入库）。平台 `#ifdef` 只出现在 `CaeliverseRHI/src/webgpu/WebGPUDevice.cpp` 的 `CreateSurface`（Win32 已验证；X11/Wayland/Android 分支代码已写未验证；macOS/iOS 未实现）。
 - ANGLE 只在 RHI 的 OpenGL ES 后端里使用，Base 不感知。
@@ -262,7 +267,7 @@ APK 内关键内容：`lib/arm64-v8a/libmain.so`（含 CaeliverseBase 与引擎�
 | Linux X11 | Xlib/xcb + Xkb 键映射；`Display*` + `Window` | `XPending` + `XNextEvent` | 可执行文件 / AppImage / deb |
 | Linux / FreeBSD Wayland | xdg-shell、wl_seat、xkbcommon；`wl_display*` + `wl_surface*`；与 X11 运行时按 `XDG_SESSION_TYPE` / `WAYLAND_DISPLAY` 选择并互相回落；text-input-v3 暂缓 | `wl_display_prepare_read` + `poll(0)` + `wl_display_read_events` + `wl_display_dispatch_pending`（非阻塞，含客户端键盘自动重复） | 同上 |
 | iOS | UIKit：`UIWindow` + 根 `UIView`（可挂 CAMetalLayer）；`UIView*` + `UIWindow*`；恒全屏；宿主需自己 `UIApplicationMain` 与 Scene | 主运行循环派发 UIKit 回调，回调内直接入队 | `.app` / `.ipa` (Xcode) |
-| Web | Emscripten（暂未实现）：`WindowDesc` 增加 canvas 选择；浏览器回调只入队，`pollEvents()` 出队；WebGL/WebGPU 用 canvas | 浏览器事件驱动（`emscripten_set_*_callback`），主循环用 `emscripten_set_main_loop` | 静态站点（.wasm/.js/.html） |
+| Web | Emscripten：窗口是页面 `<canvas>`（默认 `#canvas`，可由 `WindowDesc::canvasSelector` 指定，简单 `#id` 自动创建）；`NativeHandle::window` 为后端持有的 canvas 选择器 UTF-8 字符串；逻辑尺寸 = canvas CSS 像素，`scale = devicePixelRatio`，帧缓冲 = 逻辑 × DPR；WebGL/WebGPU 用该 canvas/选择器 | 浏览器事件驱动：`emscripten_set_*_callback` 回调直接入队，`pollEvents()` 出队；主循环必须用 `emscripten_set_main_loop(_arg)`（阻塞 while 会卡死页面） | 静态站点（`.html` + `.js` + `.wasm`，经 HTTP 提供） |
 
 ## 6. 当前实现状态与限制
 
@@ -274,7 +279,10 @@ APK 内关键内容：`lib/arm64-v8a/libmain.so`（含 CaeliverseBase 与引擎�
 - **iOS（未编译验证）**：UIKit `UIWindow`/`UIView`、布局/缩放、多点触摸、硬件键盘（UIKey/HID）、前后台焦点、前后台切换取消触摸；无软键盘/IME、无 `SurfaceLost`。
 - **FreeBSD**：无独立后端；与 Linux 共用 X11 / Wayland 两份实现（CMake `UNIX` 分支同样生效），依赖 pkg-config 找到 libX11、wayland-client、wayland-protocols、xkbcommon。
 - **RHI / WebGPU（Win32 已验证）**：`CaeliverseRHI`（wgpu-native v29.0.1.1，非 submodule）提供 `Device::Create / Resize / BeginFrame / EndFrame` 清屏帧循环；surface 来源 Win32 已验证，X11/Wayland/Android 分支未编译验证，macOS/iOS 未实现，Android/iOS 暂不构建；无纹理/管线/绑定组/绘制 API。
-- **Web**：未实现。
+- **Web（Emscripten 7.0.5，无头 Edge 已验证）**：`src/platform/web/WebWindow.cpp`；canvas 选择/自动创建、CSS 尺寸与 DPR 同步、`SetSize`、键盘（`code` 优先 + `keyCode` 回退、修饰键、repeat、`TextInput`）、鼠标（进入/移动增量/按键/拖拽移出近似捕获/滚轮 deltaMode 换算）、触摸（start/move/end/cancel，pressure 恒 0）、焦点、`Show/Hide` 与 Page Visibility、`beforeunload → CloseRequested`、全屏 `requestFullscreen`/`exitFullscreen` 与 `100vw/100vh` 尺寸恢复、`NativeHandle` 返回选择器字符串；无 IME、单页建议单窗口、`Minimize/Maximize` no-op、无 `Moved`；`CaeliverseBase.Web` 测试（doctest，12 用例 / 479 项断言）通过，含 CPU 软件渲染 + canvas 2D 呈现用例。完整说明见 `CaeliverseBase/API.md` §3.5。
+- **软件渲染场景（CPU）**：`examples/software_scene.*`（`SoftwareSceneRenderer` 跨帧缓存 FreeType 与字形）用 FreeType（`thirdparty/freetype` 子模块，`Caeliverse::Freetype`，`cmake/CaeliverseFreetype.cmake`）在 CPU 上计算 RGBA8 帧缓冲（背景 60 s RGB 循环 + 居中的 `"Caeliverse Window Test"` 5 s 颜色/大小循环），再经 `PresentSoftwareScene` 呈现：Win32 常驻 32bpp DIB Section + `BitBlt`、Web canvas 2D `putImageData`（缓存 context/ImageData）；其他平台为返回 `false` 的 stub。示例主循环 60 FPS 节拍，Win32 通过 `timeBeginPeriod(1)` 与 HWND 子类化在拖动/缩放模态循环内继续渲染，避免冻结/黑屏。仅用于窗口测试与 Demo，不是引擎渲染路径。
 - IME 后续增强：TSF（替代 IMM32）、候选窗/组合窗跟随光标（需要 `setImeCursorRect` 之类接口）。
 - 无边框窗口的自定义拖拽/边缘缩放命中测试、剪贴板、文件拖放、多显示器枚举、光标形状等尚未实现。
-- 触摸事件 `TouchBegan/Moved/Ended/Cancelled` 已加入公共 API 并由 Wayland/Android/iOS/macOS(触控板) 发出，尚无自动化测试。
+- 触摸事件 `TouchBegan/Moved/Ended/Cancelled` 已加入公共 API 并由 Wayland/Android/iOS/macOS(触控板)/Web 发出；Web 有合成事件自动化测试，其余平台尚无自动化测试。
+- Web 构建（Emscripten）当前跳过 `thirdparty` 与 `CaeliverseRHI`（`CAELIVERSE_BUILD_THIRDPARTY`、`CAELIVERSE_BUILD_RHI` 默认 OFF），其余第三方库与浏览器端 WebGPU 尚未适配；FreeType 仅在示例/测试需要软件渲染时按需构建。
+- Web 实测待修复（2026-12-19 用户反馈，见 `docs/Question.md` §5 与 `docs/Current.md` §3）：产物使用 emcc 默认 HTML 外壳（带 logo/status/controls/output 等工具 UI，需改自定义最小 shell）；浏览器缩放/DPR 映射不对；全屏黑屏且退出全屏后原画面丢失；resize 无效；WebGPU 无法导出到 Web。

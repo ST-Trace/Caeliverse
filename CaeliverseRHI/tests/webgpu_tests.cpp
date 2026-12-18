@@ -1,10 +1,11 @@
-// Caeliverse::RHI WebGPU 设备层自动化测试 (隐藏窗口 + 真实 wgpu-native surface/设备)
+// Caeliverse::RHI WebGPU 设备层自动化测试 (doctest; 隐藏窗口 + 真实 wgpu-native surface/设备)
 // 需要可用适配器 (硬件或软件回退); 若适配器初始化失败会直接报告错误。
 
 #include <Caeliverse/Base/Base.hpp>
 #include <Caeliverse/RHI/RHI.hpp>
 
-#include <cstdio>
+#include <doctest/doctest.h>
+
 #include <optional>
 #include <utility>
 
@@ -12,16 +13,6 @@ using namespace Caeliverse::Base;
 using namespace Caeliverse::RHI;
 
 namespace {
-
-int gFailures = 0;
-
-#define CHECK(cond)                                                                 \
-    do {                                                                            \
-        if (!(cond)) {                                                              \
-            std::printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);           \
-            ++gFailures;                                                            \
-        }                                                                           \
-    } while (false)
 
 std::optional<Window> MakeHiddenWindow(int width = 320, int height = 240) {
     WindowDesc desc;
@@ -31,16 +22,16 @@ std::optional<Window> MakeHiddenWindow(int width = 320, int height = 240) {
     desc.visible = false;
     auto created = Window::Create(desc);
     if (!created) {
-        std::printf("  FAIL Window::Create: %s (system=%u)\n",
-                    created.error().message.c_str(), created.error().systemCode);
-        ++gFailures;
+        CHECK_MESSAGE(false, "Window::Create failed: " << created.error().message << " (system="
+                                                        << created.error().systemCode << ")");
         return std::nullopt;
     }
     return std::move(*created);
 }
 
-void TestCreateErrors() {
-    std::printf("[1] 无效窗口时的 Create 错误\n");
+} // namespace
+
+TEST_CASE("rhi: invalid window on Device::Create") {
     auto windowOpt = MakeHiddenWindow();
     if (!windowOpt) return;
     Window window = std::move(*windowOpt);
@@ -58,20 +49,15 @@ void TestCreateErrors() {
     if (!fromClosed) CHECK(fromClosed.error().code == ErrorCode::InvalidArgument);
 }
 
-void TestDeviceLifecycle() {
-    std::printf("[2] 设备创建 / 帧循环 / 缩放 / 移动语义\n");
+TEST_CASE("rhi: device lifecycle / frame loop / resize / move") {
     auto windowOpt = MakeHiddenWindow(320, 240);
     if (!windowOpt) return;
     Window window = std::move(*windowOpt);
 
     auto created = Device::Create(window);
-    if (!created) {
-        std::printf("  FAIL Device::Create: code=%d system=%u: %s\n",
-                    static_cast<int>(created.error().code), created.error().systemCode,
-                    created.error().message.c_str());
-        ++gFailures;
-        return;
-    }
+    REQUIRE_MESSAGE(created.has_value(), "Device::Create failed: code=" << static_cast<int>(created.error().code)
+                                                                        << " system=" << created.error().systemCode
+                                                                        << ": " << created.error().message);
     Device device = std::move(*created);
 
     CHECK(device.IsValid());
@@ -93,7 +79,7 @@ void TestDeviceLifecycle() {
             CHECK(device.IsFrameActive());
             device.EndFrame();
         } else {
-            std::printf("  note: frame %d skipped by surface\n", i);
+            MESSAGE("frame " << i << " skipped by surface");
         }
     }
 
@@ -138,18 +124,4 @@ void TestDeviceLifecycle() {
 
     // 帧结束后留下未提交的帧, 析构时应安全丢弃
     CHECK(assigned.BeginFrame(ClearColor{0.4f, 0.4f, 0.4f, 1.0f}));
-}
-
-} // namespace
-
-int main() {
-    TestCreateErrors();
-    TestDeviceLifecycle();
-
-    if (gFailures == 0) {
-        std::printf("All CaeliverseRHI tests passed.\n");
-        return 0;
-    }
-    std::printf("CaeliverseRHI tests: %d failure(s).\n", gFailures);
-    return 1;
 }

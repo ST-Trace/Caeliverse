@@ -41,7 +41,7 @@ Caeliverse/
     └── tests/                   # CaeliverseRHITests
 ```
 
-- 根构建产出统一输出到 `build/<preset>/bin` 与 `lib`；开关 `CAELIVERSE_BUILD_EXAMPLES`、`CAELIVERSE_BUILD_TESTS` 默认开启。
+- 根构建产出统一输出到 `build/<preset>/bin` 与 `lib`；开关 `CAELIVERSE_BUILD_EXAMPLES`、`CAELIVERSE_BUILD_TESTS` 默认开启；`CAELIVERSE_BUILD_RHI`、`CAELIVERSE_BUILD_THIRDPARTY` 默认开启，但在 Emscripten 下默认关闭（Web 构建当前只编 `CaeliverseBase` 的 Web 窗口后端，第三方库与浏览器端 WebGPU 尚未适配）。
 - 公共命名：CMake 目标 `CaeliverseBase`，别名 `Caeliverse::Base`，API 命名空间 `Caeliverse::Base`；CMake 目标 `CaeliverseRHI`，别名 `Caeliverse::RHI`，API 命名空间 `Caeliverse::RHI`。
 - 代码规范：类与函数使用大驼峰（PascalCase），私有数据成员使用 `_` + 小驼峰；详见 `docs/Conventions.md`。
 - 模块文档：每个大模块根目录必须放置 `API.md`，严格记录所有公共函数的输入、返回值、用途和行为，以文档驱动维护，避免项目扩大后上下文超限；详见 `docs/Conventions.md`。
@@ -78,10 +78,11 @@ Caeliverse/
 - **OpenGL**：Win32 用 `GetDC(HWND)` + WGL；macOS 用 `NSOpenGLContext` + NSView；Linux 用 GLX/EGL。
 - **Vulkan**：Win32 `VkWin32SurfaceCreateInfoKHR`；Android `VkAndroidSurfaceCreateInfoKHR`；macOS 经 **MoltenVK**（Vulkan → Metal）；Linux X11/Wayland 各自 surface 扩展。
 - **OpenGL ES**：走 Google **ANGLE**（EGL + 原生窗口），属于 RHI/第三方能力，Base 只提供句柄。
-- **WebGPU**：**必须支持**；已确定使用 **wgpu-native**（`v29.0.1.1`，非 submodule）作为 WebGPU 实现，由 `CaeliverseRHI` 封装。桌面 surface source：Win32 `WGPUSurfaceSourceWindowsHWND`（已验证）、X11 `...XlibWindow` / Wayland `...WaylandSurface`（代码已写未验证）；Android `...AndroidNativeWindow`（代码已写，模块暂未构建）；macOS / iOS 需要 `...MetalLayer`（尚缺 CAMetalLayer 适配层）。
+- **WebGPU**：**必须支持**；桌面/移动端已确定使用 **wgpu-native**（`v29.0.1.1`，非 submodule）作为 WebGPU 实现，由 `CaeliverseRHI` 封装；Web 端路线为浏览器 `navigator.gpu`（尚未接入，Emscripten 下跳过 `CaeliverseRHI`）。桌面 surface source：Win32 `WGPUSurfaceSourceWindowsHWND`（已验证）、X11 `...XlibWindow` / Wayland `...WaylandSurface`（代码已写未验证）；Android `...AndroidNativeWindow`（代码已写，模块暂未构建）；macOS / iOS 需要 `...MetalLayer`（尚缺 CAMetalLayer 适配层）。
 - **Metal**：原生后端可先不做；需要时用 MoltenVK 或后续补原生 `CAMetalLayer`。
 - 平台 `#ifdef` 只允许出现在 RHI 的 surface 适配函数里，不允许进入游戏层代码。
 - 移动端只有一个全屏窗口（忽略尺寸、装饰、可缩放），但桌面端事件语义必须完整，重点在桌面事件。
+- Web (Emscripten) 后端已实现（`src/platform/web/WebWindow.cpp`）：窗口是页面中的 `<canvas>`，主循环必须由 `emscripten_set_main_loop` 驱动；公共 API 与桌面端一致，无 IME 预编辑。（2026-12-18）
 
 ### 3.3 Linux 后端目标（Wayland 必须，兼容 X11）
 
@@ -116,4 +117,4 @@ Caeliverse/
 
 - 渲染器、2D 绘制层、窗口内软件绘制；RHI 目前只有 WebGPU 设备、交换链与清屏帧循环的初版，纹理/缓冲/管线/绑定组/绘制命令尚未开始。
 - 无边框窗口拖拽/边缘缩放命中、触摸扩展、剪贴板、文件拖放、多显示器枚举、光标形状。
-- 原生 Metal 后端、Web (Emscripten) 后端、真实中文输入法的候选窗跟随（后续做）。
+- 原生 Metal 后端、真实中文输入法的候选窗跟随（后续做）。

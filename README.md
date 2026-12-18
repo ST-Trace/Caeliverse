@@ -18,12 +18,13 @@ Early development. The repository currently contains the CMake skeleton and the 
 
 | Area | Status |
 |---|---|
-| Build system (CMake 4+, C++26 presets) | Done |
+| Build system (CMake 4+, C++26 presets) | Done (MSVC presets + Web/Emscripten preset, build and test presets) |
 | `CaeliverseBase` public API (Window, Events, IME, NativeWindowHandle) | Done |
-| Win32 backend (Windows) | Implemented and tested |
+| Win32 backend (Windows) | Implemented and tested (doctest via `Caeliverse::DoctestMain`) |
 | X11 / Wayland backends (Linux, FreeBSD) | Implemented, not yet compiled on target |
 | macOS (Cocoa) / iOS (UIKit) / Android (NDK) backends | Implemented, not yet compiled on target |
-| Web (Emscripten) backend | Planned |
+| Web (Emscripten) backend (`<canvas>` + HTML5 events) | Implemented and tested (headless Edge/Chromium, doctest); no IME yet |
+| CPU software-rendered scene (FreeType text + GDI / canvas 2D present) | Implemented in demo and in Win32 / Web window tests; stub on other platforms |
 | Android APK export (GameActivity + Gradle + NDK) | Designed, not implemented |
 | `CaeliverseRHI` — WebGPU device layer (wgpu-native v29.0.1.1, not a submodule) | Device creation, swapchain and clear-frame loop; Win32 tested, other platforms pending |
 | RHI draw API, 2D layer / renderer | Not started |
@@ -35,16 +36,17 @@ See [docs/Current.md](docs/Current.md) for the detailed progress list and [docs/
 ```text
 Caeliverse/
 ├── CMakeLists.txt               # Root project: C++26 toolchain setup and module wiring
-├── CMakePresets.json            # msvc-x64 configure / debug / release presets
-├── cmake/                       # Project CMake modules (FindZLIB.cmake, ...)
+├── CMakePresets.json            # msvc-x64 / web configure presets, build presets and test presets
+├── cmake/                       # Project CMake modules (FindZLIB.cmake, CaeliverseFreetype.cmake, ...)
 ├── thirdparty/                  # Git submodule dependencies + CMake integration (wgpu-native is NOT here)
-├── CaeliverseBase/              # Cross-platform portability layer (Win32 tested; X11/Wayland, macOS, Android, iOS implemented but unverified)
+├── CaeliverseBase/              # Cross-platform portability layer (Win32 and Web tested; X11/Wayland, macOS, Android, iOS implemented but unverified)
 │   ├── API.md                   # Complete module API reference and implementation contract
+│   ├── assets/                  # LiberationSansBold.ttf (SIL OFL 1.1) for the CPU-rendered test scene
 │   ├── include/Caeliverse/Base/ # Public headers (no platform types)
-│   ├── src/shared/              # Platform-independent code (UTF conversions)
-│   ├── src/platform/win32/      # Win32 backend
-│   ├── examples/                # CaeliverseWindowDemo
-│   └── tests/                   # Automated tests
+│   ├── src/shared/              # Platform-independent code (UTF conversions, shared window state)
+│   ├── src/platform/            # win32, linux (X11/Wayland), macos, android, ios, web (Emscripten canvas)
+│   ├── examples/                # CaeliverseWindowDemo + CPU software scene (software_scene.*, software_present_*)
+│   └── tests/                   # doctest suites: win32 PostMessage tests; web browser tests (run_web_tests.py)
 ├── CaeliverseRHI/               # RHI device layer; WebGPU backend via wgpu-native (Win32 tested, not a submodule)
 │   ├── API.md                   # Module API reference + wgpu-native integration contract
 │   ├── include/Caeliverse/RHI/  # Public headers (Device, ClearColor, DeviceDesc)
@@ -67,15 +69,32 @@ Requirements on Windows:
 git submodule update --init --depth 1
 cmake --preset msvc-x64
 cmake --build --preset msvc-x64-debug
-ctest --test-dir build/msvc-x64 -C Debug --output-on-failure
+ctest --preset msvc-x64-debug
 
 cmake --build --preset msvc-x64-release
-ctest --test-dir build/msvc-x64 -C Release --output-on-failure
+ctest --preset msvc-x64-release
 ```
 
-CMake options: `CAELIVERSE_BUILD_EXAMPLES` (default `ON`), `CAELIVERSE_BUILD_TESTS` (default `ON`) and `CAELIVERSE_BUILD_RHI` (default `ON`).
+CMake options: `CAELIVERSE_BUILD_EXAMPLES` (default `ON`), `CAELIVERSE_BUILD_TESTS` (default `ON`), `CAELIVERSE_BUILD_RHI` (default `ON`, `OFF` under Emscripten) and `CAELIVERSE_BUILD_THIRDPARTY` (default `ON`, `OFF` under Emscripten — third-party libraries are not wired for Web builds yet, except FreeType which is built on demand for the software-rendered font scene). The per-platform defaults are decided before the options are declared, so Emscripten builds reliably default both to `OFF`. `thirdparty/CMakeLists.txt` snapshots and restores the CMake cache around subprojects so their internal switches do not leak into the project cache.
+
+Tests use [doctest](https://github.com/doctest/doctest) (`Caeliverse::DoctestMain` on Win32 and RHI; a custom `main()` with doctest's no-exceptions mode on Web). The Win32 suite contains 11 test cases / 243 assertions and the Web suite 12 test cases / 479 assertions, including a CPU software-rendered scene test (background RGB cycle over 60 s; centered text `"Caeliverse Window Test"` cycling color and width over 5 s, rasterized with FreeType and presented via GDI or canvas 2D).
 
 MSVC does not yet expose a `/std:c++26` switch or a CMake `CXX26` dialect mapping, so the root project uses `/std:c++latest` together with `/utf-8` for MSVC and `CMAKE_CXX_STANDARD 26` for other compilers.
+
+### Web build (Emscripten)
+
+Requirements: Emscripten SDK (`emcc` 7.0.5 verified; e.g. `source /path/to/emsdk/emsdk_env.sh` so `EMSDK` is set), Ninja, and — for the automated browser test — Python 3 plus a Chromium-based browser (Edge, Chrome or Chromium; override with `--browser` or `CAELIVERSE_BROWSER`).
+
+```bash
+cmake --preset web            # uses $env{EMSDK}; add -DCMAKE_MAKE_PROGRAM=<ninja> if Ninja is not on PATH
+cmake --build --preset web
+ctest --preset web
+# equivalent manual configure:
+# emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release
+# outputs: build/web/bin/CaeliverseWindowDemo.html and CaeliverseBaseWebTests.html (+ .js/.wasm/.data)
+```
+
+The `.data` files hold the preloaded LiberationSansBold font for the software-rendered scene and must be served alongside the `.html/.js/.wasm`. Serve the files over HTTP (for example `python -m http.server` or `emrun`); browsers refuse to fetch `.wasm` from `file://`. On the web the browser owns the event loop, so host code must drive polling from `emscripten_set_main_loop` / `emscripten_set_main_loop_arg` (see `CaeliverseBase/examples/window_demo.cpp`). Web windows are `<canvas>` elements chosen by `WindowDesc::canvasSelector` (default `#canvas`); `NativeHandle().window` is a backend-owned UTF-8 selector string for that canvas. Full Web semantics and limitations are documented in `CaeliverseBase/API.md` §3.5 (`Minimize`/`Maximize` are no-ops, no IME composition yet, one window per page recommended, fullscreen requires a user gesture, touch pressure is always 0).
 
 ## Quick Example
 
@@ -118,7 +137,7 @@ int main() {
 
 ## Third-Party Libraries
 
-Dependencies live under `thirdparty/` as pinned git submodules and are wired into the build by `thirdparty/CMakeLists.txt`: Quill (logging), doctest (unit testing), JoltPhysics (physics), kcp (reliable UDP), Asio (networking), Glaze (JSON), libpng, libjpeg-turbo, and zlib-ng. They are built as static libraries (header-only where applicable) and exposed through `Caeliverse::*` alias targets. See [thirdparty/README.md](thirdparty/README.md) for versions, target names, and integration notes.
+Dependencies live under `thirdparty/` as pinned git submodules and are wired into the build by `thirdparty/CMakeLists.txt`: Quill (logging), doctest (unit testing), JoltPhysics (physics), kcp (reliable UDP), Asio (networking), Glaze (JSON), libpng, libjpeg-turbo, zlib-ng, and FreeType (CPU font rasterization for the software-rendered test scene). They are built as static libraries (header-only where applicable) and exposed through `Caeliverse::*` alias targets. See [thirdparty/README.md](thirdparty/README.md) for versions, target names, and integration notes.
 
 The WebGPU implementation, **wgpu-native** (`v29.0.1.1`), is intentionally **not** a git submodule and is not vendored under `thirdparty/`. `cmake/FindWGPUNative.cmake` either uses a local `WGPUNative_ROOT` or downloads the official prebuilt archive into the build tree (SHA256-checked, never committed). No Dawn or webgpu-headers checkout is required.
 

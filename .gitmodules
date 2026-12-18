@@ -34,3 +34,7 @@
 	path = thirdparty/asio
 	url = https://github.com/chriskohlhoff/asio.git
 	shallow = true
+[submodule "thirdparty/freetype"]
+	path = thirdparty/freetype
+	url = https://github.com/freetype/freetype.git
+	shallow = true

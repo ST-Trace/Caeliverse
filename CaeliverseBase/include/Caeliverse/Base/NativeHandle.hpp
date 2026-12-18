@@ -26,7 +26,8 @@ enum class NativePlatform : std::uint8_t {
 //   | iOS     | UIView* (根视图, 可挂 CAMetalLayer)       | UIWindow*               | 0               |
 //   | X11     | nullptr                                  | Display*                | Window (XID)    |
 //   | Wayland | wl_surface*                              | wl_display*             | 0               |
-//   | Web     | canvas 句柄 (Emscripten, 预留)            | nullptr                 | 0               |
+//   | Web     | canvas CSS 选择器 (UTF-8 char*, "#canvas")| nullptr                 | 0               |
+//   (Web 的 window 指向后端持有的 NUL 结尾选择器字符串, 窗口存活期间有效; 交给 Emscripten/JS 查找同一 canvas)
 //
 // 各图形 API 的取用方式 (RHI 层实现, 不属于 Base):
 //   - OpenGL:    Win32: GetDC((HWND)window) / WGL; X11: GLX(display, windowId);

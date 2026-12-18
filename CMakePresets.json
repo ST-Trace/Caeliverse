@@ -17,6 +17,18 @@
             },
             "toolset": "v145",
             "binaryDir": "${sourceDir}/build/${presetName}"
+        },
+        {
+            "name": "web",
+            "displayName": "Emscripten Web (wasm32)",
+            "description": "Web / Emscripten 7.x (需要先 source emsdk_env.sh 使 EMSDK 指向 emsdk; 需要 PATH 中有 Ninja, 或追加 -DCMAKE_MAKE_PROGRAM=<ninja 路径>)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "CAELIVERSE_BUILD_TESTS": "ON"
+            }
         }
     ],
     "buildPresets": [
@@ -29,6 +41,35 @@
             "name": "msvc-x64-release",
             "configurePreset": "msvc-x64",
             "configuration": "Release"
+        },
+        {
+            "name": "web",
+            "configurePreset": "web"
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "msvc-x64-debug",
+            "configurePreset": "msvc-x64",
+            "configuration": "Debug",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "msvc-x64-release",
+            "configurePreset": "msvc-x64",
+            "configuration": "Release",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "web",
+            "configurePreset": "web",
+            "output": {
+                "outputOnFailure": true
+            }
         }
     ]
 }

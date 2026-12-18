@@ -151,7 +151,7 @@ struct ClearColor { float r = 0.0f; float g = 0.0f; float b = 0.0f; float a = 1.
 | `src/webgpu/WebGPUDevice.cpp` | `Device::Impl` 与全部成员实现：surface 适配、adapter/device 请求等待、能力查询、交换链配置、帧生命周期 |
 | `CMakeLists.txt` | 构建 `CaeliverseRHI` 静态库；`find_package(WGPUNative REQUIRED)`；`caeliverse_rhi_copy_runtime`；示例与测试目标 |
 | `examples/webgpu_demo.cpp` | `CaeliverseWebGPUDemo`：窗口 + 设备 + 随时间变化的清屏色（Esc 退出、F11 全屏、处理 `Resized` / `ScaleChanged`） |
-| `tests/webgpu_tests.cpp` | `CaeliverseRHITests`（CTest `CaeliverseRHI.WebGPU`）：无效窗口错误、创建、帧循环、非法/帧外/帧内 `Resize`、移动语义、未结束帧析构 |
+| `tests/webgpu_tests.cpp` | `CaeliverseRHITests`（doctest，链接 `Caeliverse::DoctestMain`，CTest `CaeliverseRHI.WebGPU`）：无效窗口错误、创建、帧循环、非法/帧外/帧内 `Resize`、移动语义、未结束帧析构 |
 | `../../cmake/FindWGPUNative.cmake` | 解析/下载 wgpu-native 并创建 `WGPUNative::wgpu_native` SHARED IMPORTED 目标（固定版本 + SHA256） |
 
 ### 4.2 关键实现不变量
@@ -177,13 +177,13 @@ struct ClearColor { float r = 0.0f; float g = 0.0f; float b = 0.0f; float a = 1.
 # 离线/受限网络环境先手动解压发行包并设置 -DWGPUNative_ROOT=<目录>
 cmake --preset msvc-x64
 cmake --build --preset msvc-x64-debug
-ctest --test-dir build/msvc-x64 -C Debug --output-on-failure
+ctest --preset msvc-x64-debug            # 等价 ctest --test-dir build/msvc-x64 -C Debug --output-on-failure
 cmake --build --preset msvc-x64-release
-ctest --test-dir build/msvc-x64 -C Release --output-on-failure
+ctest --preset msvc-x64-release
 ```
 
-- 根开关：`CAELIVERSE_BUILD_RHI`（默认 `ON`）。关闭后不配置/构建 `CaeliverseRHI`（也不触发 wgpu-native 下载）。
-- `CaeliverseRHITests`（CTest `CaeliverseRHI.WebGPU`）需要可用的 WebGPU 适配器（硬件或软件回退）；无适配器时测试报错失败。测试覆盖：无效窗口（移动后/已关闭）的 `Create` 错误、设备创建、基本帧、连续 5 帧、非法尺寸 `Resize`、帧外 `Resize`、帧内延迟 `Resize`、移动构造/移动赋值、空状态安全操作、未结束帧的析构。
+- 根开关：`CAELIVERSE_BUILD_RHI`（默认 `ON`，Emscripten 下默认 `OFF`）。关闭后不配置/构建 `CaeliverseRHI`（也不触发 wgpu-native 下载）。测试目标仅在 `Caeliverse::DoctestMain` 可用时创建（需 `thirdparty/doctest` 子模块）。
+- `CaeliverseRHITests`（doctest，CTest `CaeliverseRHI.WebGPU`）需要可用的 WebGPU 适配器（硬件或软件回退）；无适配器时测试报错失败。测试覆盖：无效窗口（移动后/已关闭）的 `Create` 错误、设备创建、基本帧、连续 5 帧、非法尺寸 `Resize`、帧外 `Resize`、帧内延迟 `Resize`、移动构造/移动赋值、空状态安全操作、未结束帧的析构。
 - `CaeliverseWebGPUDemo`：手动冒烟（窗口显示循环变化的清屏色；Esc 关闭、F11 全屏、`Resized`/`ScaleChanged` 触发 `Resize`）。
 - 本机（Windows x64 MSVC，Debug + Release）已验证构建与两项 CTest（`CaeliverseBase.Window`、`CaeliverseRHI.WebGPU`）通过，并短暂运行 `CaeliverseWebGPUDemo.exe` 确认设备创建成功。其他平台后端尚未编译验证。
 

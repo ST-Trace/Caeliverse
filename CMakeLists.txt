@@ -32,13 +32,24 @@ list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 option(CAELIVERSE_BUILD_EXAMPLES "Build Caeliverse example programs" ON)
 option(CAELIVERSE_BUILD_TESTS "Build Caeliverse tests" ON)
-option(CAELIVERSE_BUILD_RHI "Build CaeliverseRHI (WebGPU device layer on wgpu-native)" ON)
+# 第三方库 (zlib-ng / libpng / libjpeg-turbo / FreeType / Jolt / kcp / ...) 目前尚未全部适配
+# Emscripten 构建: Web 构建默认只编 CaeliverseBase 的浏览器窗口后端, 跳过 thirdparty 与 RHI。
+# 注意: 必须先按平台决定默认值再声明 option(), 否则已存在的 cache 条目会让后一次 option() 失效。
+if(EMSCRIPTEN)
+    option(CAELIVERSE_BUILD_THIRDPARTY "Build third-party libraries under thirdparty/" OFF)
+    option(CAELIVERSE_BUILD_RHI "Build CaeliverseRHI (WebGPU device layer on wgpu-native)" OFF)
+else()
+    option(CAELIVERSE_BUILD_THIRDPARTY "Build third-party libraries under thirdparty/" ON)
+    option(CAELIVERSE_BUILD_RHI "Build CaeliverseRHI (WebGPU device layer on wgpu-native)" ON)
+endif()
 
 if(CAELIVERSE_BUILD_TESTS)
     enable_testing()
 endif()
 
-add_subdirectory(thirdparty)
+if(CAELIVERSE_BUILD_THIRDPARTY)
+    add_subdirectory(thirdparty)
+endif()
 add_subdirectory(CaeliverseBase)
 if(CAELIVERSE_BUILD_RHI)
     add_subdirectory(CaeliverseRHI)

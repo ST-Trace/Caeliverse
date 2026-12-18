@@ -15,10 +15,11 @@
 | `libpng/` | v1.6.59 | PNG 编解码 | `png_static` | `Caeliverse::Png` |
 | `libjpeg-turbo/` | 3.2.1 | JPEG 编解码（核心 libjpeg API） | `jpeg-static` | `Caeliverse::Jpeg` |
 | `zlib-ng/` | 2.2.5 | 压缩（zlib 兼容 API） | `zlib` / `zlibstatic`，同时作为 `ZLIB::ZLIB` | `Caeliverse::Zlib` |
+| `freetype/` | VER-2-14-3 | 字体光栅化（CPU 软件渲染文字） | `freetype` | `Caeliverse::Freetype` |
 
 ## 2. CMake 使用
 
-根 `CMakeLists.txt` 在 `CaeliverseBase` 之前调用 `add_subdirectory(thirdparty)`，所有依赖默认按静态库构建并加入默认构建目标（`ALL`），关闭了各库自带的测试、示例、工具与安装规则。子模块保持上游默认开关，但按需覆盖：
+根 `CMakeLists.txt` 在 `CaeliverseBase` 之前调用 `add_subdirectory(thirdparty)`（受 `CAELIVERSE_BUILD_THIRDPARTY` 控制，默认 ON，**Emscripten 下默认 OFF**：这些库尚未适配 Web 构建，Web 构建当前只编 `CaeliverseBase` 的浏览器窗口后端），所有依赖默认按静态库构建并加入默认构建目标（`ALL`），关闭了各库自带的测试、示例、工具与安装规则。子模块保持上游默认开关，但按需覆盖：
 
 ```cmake
 # 在引擎模块中按需链接统一别名即可
@@ -29,6 +30,10 @@ target_link_libraries(CaeliverseBase PRIVATE
 ```
 
 全部依赖都以 header-only 或静态库形式提供，消费方无需关心上游 target 名；需要传递选项或更细粒度依赖时再使用上表「上游 target」列。
+
+另外，根 `CMakeLists.txt` 用 `if(EMSCRIPTEN)` 决定 `CAELIVERSE_BUILD_THIRDPARTY` 与 `CAELIVERSE_BUILD_RHI` 的默认值（均 OFF），且这两个 `option()` 放在平台判断之后声明——否则此前已存在的缓存条目会让后声明的 `option()` 不生效。Emscripten 精简构建下若示例/测试需要软件渲染文字，`CaeliverseBase/CMakeLists.txt` 会直接 `include(cmake/CaeliverseFreetype.cmake)` 按需单独构建 FreeType（同样导出 `Caeliverse::Freetype`）。
+
+**缓存隔离**：zlib-ng / libpng / libjpeg-turbo / Jolt / doctest 等子项目会通过 `option()` 或自身 CMake 把大量内部开关（`ZLIB_COMPAT`、`PNG_TESTS`、`JPH_USE_DX12`、`QUILL_BUILD_TESTS`、`DOCTEST_WITH_TESTS`、`ENABLE_INSTALL` 等）写入工程 `CMakeCache.txt`。`thirdparty/CMakeLists.txt` 在引入任何子项目前调用 `caeliverse_thirdparty_cache_begin()` 快照全部 `CACHE_VARIABLES`（类型与值），末尾调用 `caeliverse_thirdparty_cache_end()`：子项目改写过的已有条目恢复原值（类型不是 `BOOL/FILEPATH/PATH/STRING/INTERNAL` 时按 `STRING` 写回），子项目新建的条目从 cache 删除，使工程 cache 只保留自身选项与标准 CMake 变量。
 
 ## 3. 特殊处理
 
@@ -41,11 +46,12 @@ target_link_libraries(CaeliverseBase PRIVATE
 - **JoltPhysics**：只构建库本体；`ENABLE_ALL_WARNINGS=OFF`、`INTERPROCEDURAL_OPTIMIZATION=OFF`、`USE_STATIC_MSVC_RUNTIME_LIBRARY=OFF`、`ENABLE_INSTALL=OFF`。GPU compute 后端（DX12/VK/MTL）默认关闭、仅启用 CPU compute，避免在 Base 阶段引入图形 SDK 依赖；后续 RHI 就绪后可按需打开。
 - **kcp**：上游 CMake 未设置 include 目录，默认 `BUILD_TESTING` 下还会构建 `kcp_test`。这里临时关闭 `BUILD_TESTING`，并以 `$<BUILD_INTERFACE:...>` 将 `thirdparty/kcp` 加到 `kcp` 目标。
 - **asio**：上游仓库没有 CMake，此处手写 `INTERFACE` target：`ASIO_STANDALONE`、`asio/include`、`Threads::Threads`，Windows 下额外链接 `ws2_32` 与 `mswsock`。
-- **quill / doctest / glaze**：使用上游 CMake，关闭安装、自带测试、示例与基准；doctest 保留 `doctest_with_main` 静态库。
+- **quill / doctest / glaze**：使用上游 CMake，关闭安装、自带测试、示例与基准；doctest 保留 `doctest_with_main` 静态库（`Caeliverse::DoctestMain`，定义 `DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN`），已被 Win32 / RHI / Web 三套测试实际采用（Web 无异常模式下改用 `DOCTEST_CONFIG_IMPLEMENT` 自定义 `main`）。
+- **freetype**：接入逻辑集中在 `cmake/CaeliverseFreetype.cmake`（被 `thirdparty/CMakeLists.txt` 与 `CaeliverseBase/CMakeLists.txt` 共用，目标 `Caeliverse::Freetype` 已存在时直接返回避免重复 `add_subdirectory`）。只保留核心 TTF/OTF 光栅化：`FT_DISABLE_ZLIB=ON`（使用内置 zlib，不引入系统/子模块 zlib）、`FT_DISABLE_BZIP2=ON`、`FT_DISABLE_PNG=ON`、`FT_DISABLE_HARFBUZZ=ON`、`FT_DISABLE_BROTLI=ON`、`SKIP_INSTALL_ALL=ON`。字体资源为 `CaeliverseBase/assets/LiberationSansBold.ttf`（SIL OFL 1.1）。
 
 ## 4. 拉取与更新
 
-`.gitmodules` 记录了 `shallow = true`，各子模块由 gitlink 固定到具体 commit。
+`.gitmodules` 记录了 `shallow = true`（含 `freetype`），各子模块由 gitlink 固定到具体 commit。当前共 10 个子模块；`freetype/` 在 tag `VER-2-14-3`（commit `0a0221a`）。
 
 ```bash
 # 首次克隆（二选一）

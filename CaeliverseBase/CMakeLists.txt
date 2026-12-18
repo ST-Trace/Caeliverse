@@ -4,7 +4,8 @@
 # 公共头文件位于 include/Caeliverse/Base, 不出现任何平台类型;
 # 平台实现位于 src/platform/<platform>/, 由 CMake 按目标平台选择:
 #   Windows -> win32;  Linux/FreeBSD -> linux (X11 + Wayland, 运行时选择);
-#   macOS -> macos (Cocoa); iOS -> ios (UIKit); Android -> android (NDK android_app)。
+#   macOS -> macos (Cocoa); iOS -> ios (UIKit); Android -> android (NDK android_app);
+#   Web -> web (Emscripten, 浏览器 <canvas> + HTML5 事件回调)。
 
 set(CAELIVERSE_BASE_SOURCES
     src/shared/Utf.cpp
@@ -53,6 +54,11 @@ else()
         )
         find_library(CAELIVERSE_COCOA_FRAMEWORK Cocoa REQUIRED)
         list(APPEND CAELIVERSE_BASE_PLATFORM_LIBS "${CAELIVERSE_COCOA_FRAMEWORK}")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+        # Web (Emscripten): 浏览器 <canvas> 窗口 + HTML5 事件回调 (emscripten/html5.h 随工具链提供)
+        list(APPEND CAELIVERSE_BASE_SOURCES
+            src/platform/web/WebWindow.cpp
+        )
     elseif(UNIX)
         # Linux / FreeBSD 等: 同时编译 X11 与 Wayland 后端, 运行时按 XDG_SESSION_TYPE 选择
         find_package(PkgConfig REQUIRED)
@@ -154,13 +160,97 @@ elseif(CAELIVERSE_BASE_PLATFORM_LIBS)
     target_link_libraries(CaeliverseBase PRIVATE ${CAELIVERSE_BASE_PLATFORM_LIBS})
 endif()
 
+# ---- CPU 软件渲染场景 (FreeType 文字 + 各平台最小呈现) ----
+# 示例与窗口测试共用 examples/software_scene.*; 字体取自仓库 assets 目录。
+if(CAELIVERSE_BUILD_EXAMPLES OR CAELIVERSE_BUILD_TESTS)
+    include("${CMAKE_SOURCE_DIR}/cmake/CaeliverseFreetype.cmake")
+
+    set(CAELIVERSE_SOFTWARE_SCENE_SOURCES
+        examples/software_scene.cpp
+    )
+    if(WIN32)
+        list(APPEND CAELIVERSE_SOFTWARE_SCENE_SOURCES examples/software_present_win32.cpp)
+    elseif(EMSCRIPTEN)
+        list(APPEND CAELIVERSE_SOFTWARE_SCENE_SOURCES examples/software_present_web.cpp)
+    else()
+        list(APPEND CAELIVERSE_SOFTWARE_SCENE_SOURCES examples/software_present_stub.cpp)
+    endif()
+
+    set(CAELIVERSE_SOFTWARE_SCENE_FONT "${CMAKE_SOURCE_DIR}/CaeliverseBase/assets/LiberationSansBold.ttf")
+    if(NOT EXISTS "${CAELIVERSE_SOFTWARE_SCENE_FONT}")
+        message(FATAL_ERROR "CaeliverseBase: software scene font asset not found: ${CAELIVERSE_SOFTWARE_SCENE_FONT}")
+    endif()
+
+    function(caeliverse_configure_software_scene target)
+        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+        target_link_libraries(${target} PRIVATE Caeliverse::Freetype)
+        if(EMSCRIPTEN)
+            # 字体经 Emscripten 预加载到虚拟文件系统 (/software_scene_font.ttf), FreeType 直接打开
+            target_compile_definitions(${target} PRIVATE
+                "CAELIVERSE_SOFTWARE_SCENE_FONT=\"/software_scene_font.ttf\""
+            )
+            target_link_options(${target} PRIVATE
+                "--preload-file=${CAELIVERSE_SOFTWARE_SCENE_FONT}@/software_scene_font.ttf"
+            )
+        else()
+            target_compile_definitions(${target} PRIVATE
+                "CAELIVERSE_SOFTWARE_SCENE_FONT=\"${CAELIVERSE_SOFTWARE_SCENE_FONT}\""
+            )
+        endif()
+    endfunction()
+endif()
+
 if(CAELIVERSE_BUILD_EXAMPLES)
-    add_executable(CaeliverseWindowDemo examples/window_demo.cpp)
+    add_executable(CaeliverseWindowDemo examples/window_demo.cpp ${CAELIVERSE_SOFTWARE_SCENE_SOURCES})
     target_link_libraries(CaeliverseWindowDemo PRIVATE Caeliverse::Base)
+    if(WIN32)
+        # 示例用 timeBeginPeriod(1) 保证 60 FPS 主循环节拍与模态拖动定时器精度 (winmm)
+        target_link_libraries(CaeliverseWindowDemo PRIVATE winmm)
+    endif()
+    caeliverse_configure_software_scene(CaeliverseWindowDemo)
+    if(EMSCRIPTEN)
+        # 产出 CaeliverseWindowDemo.html (+ .js + .wasm + .data), 需经 HTTP 服务用浏览器打开。
+        set_target_properties(CaeliverseWindowDemo PROPERTIES SUFFIX ".html")
+        target_link_options(CaeliverseWindowDemo PRIVATE
+            "-sALLOW_MEMORY_GROWTH=1"
+            "-sEXIT_RUNTIME=1"
+        )
+    endif()
 endif()
 
 if(CAELIVERSE_BUILD_TESTS AND WIN32)
-    add_executable(CaeliverseBaseWindowTests tests/win32/window_tests.cpp)
-    target_link_libraries(CaeliverseBaseWindowTests PRIVATE Caeliverse::Base)
-    add_test(NAME CaeliverseBase.Window COMMAND CaeliverseBaseWindowTests)
+    if(TARGET Caeliverse::DoctestMain)
+        add_executable(CaeliverseBaseWindowTests tests/win32/window_tests.cpp ${CAELIVERSE_SOFTWARE_SCENE_SOURCES})
+        target_link_libraries(CaeliverseBaseWindowTests PRIVATE Caeliverse::Base Caeliverse::DoctestMain)
+        target_compile_definitions(CaeliverseBaseWindowTests PRIVATE DOCTEST_CONFIG_SUPER_FAST_ASSERTS)
+        caeliverse_configure_software_scene(CaeliverseBaseWindowTests)
+        add_test(NAME CaeliverseBase.Window COMMAND CaeliverseBaseWindowTests)
+    else()
+        message(STATUS "CaeliverseBase: Caeliverse::DoctestMain 不可用 (需 thirdparty/doctest 子模块), 跳过 Win32 窗口测试。")
+    endif()
+elseif(CAELIVERSE_BUILD_TESTS AND EMSCRIPTEN)
+    # 浏览器测试页: doctest 在页面内运行, 无异常模式 (Emscripten 默认不启用 C++ 异常),
+    # 自定义 main 把 doctest 输出写入 DOM 供无头浏览器/ctest 解析。
+    add_executable(CaeliverseBaseWebTests tests/web/web_tests.cpp ${CAELIVERSE_SOFTWARE_SCENE_SOURCES})
+    target_link_libraries(CaeliverseBaseWebTests PRIVATE Caeliverse::Base)
+    set_target_properties(CaeliverseBaseWebTests PROPERTIES SUFFIX ".html")
+    target_include_directories(CaeliverseBaseWebTests PRIVATE "${CMAKE_SOURCE_DIR}/thirdparty/doctest")
+    target_compile_definitions(CaeliverseBaseWebTests PRIVATE
+        DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS
+        DOCTEST_CONFIG_SUPER_FAST_ASSERTS
+    )
+    caeliverse_configure_software_scene(CaeliverseBaseWebTests)
+    target_link_options(CaeliverseBaseWebTests PRIVATE
+        "-sALLOW_MEMORY_GROWTH=1"
+        "-sEXIT_RUNTIME=1"
+    )
+    # 无头浏览器 (Edge/Chrome/Chromium) + 本地 HTTP 服务运行测试页; 需 Python3 驱动脚本。
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME CaeliverseBase.Web
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/run_web_tests.py"
+                    "$<TARGET_FILE:CaeliverseBaseWebTests>")
+    else()
+        message(STATUS "CaeliverseBase: Python3 not found, CaeliverseBase.Web test not registered.")
+    endif()
 endif()

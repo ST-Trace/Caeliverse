@@ -1,27 +1,29 @@
-// Caeliverse::Base Win32 窗口自动化测试 (隐藏窗口 + 投递消息, 不依赖人工交互)
+// Caeliverse::Base Win32 窗口自动化测试 (doctest; 隐藏窗口 + 投递消息, 不依赖人工交互)
 
 #include <Caeliverse/Base/Base.hpp>
 
+#include <doctest/doctest.h>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <cmath>
-#include <cstdio>
 #include <optional>
+#include <string>
 #include <utility>
+#include <vector>
+
+#include "../shared/software_scene_checks.hpp"
 
 using namespace Caeliverse::Base;
+using namespace Caeliverse::Tests;
 
 namespace {
-
-int gFailures = 0;
-
-#define CHECK(cond)                                                                 \
-    do {                                                                            \
-        if (!(cond)) {                                                              \
-            std::printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);           \
-            ++gFailures;                                                           \
-        }                                                                           \
-    } while (false)
 
 HWND HwndOf(const Window& window) {
     return static_cast<HWND>(window.NativeHandle().window);
@@ -53,16 +55,16 @@ std::optional<Window> MakeHiddenWindow(int width = 800, int height = 600) {
     desc.visible = false;
     auto created = Window::Create(desc);
     if (!created) {
-        std::printf("  FAIL Window::Create: %s (system=%u)\n",
-                    created.error().message.c_str(), created.error().systemCode);
-        ++gFailures;
+        CHECK_MESSAGE(false, "Window::Create failed: " << created.error().message << " (system="
+                                                         << created.error().systemCode << ")");
         return std::nullopt;
     }
     return std::move(*created);
 }
 
-void TestInvalidDesc() {
-    std::printf("[test] invalid desc\n");
+} // namespace
+
+TEST_CASE("win32: invalid desc") {
     WindowDesc desc;
     desc.width = 0;
     auto result = Window::Create(desc);
@@ -72,8 +74,7 @@ void TestInvalidDesc() {
     }
 }
 
-void TestCreateAndNativeHandle() {
-    std::printf("[test] create + native handle\n");
+TEST_CASE("win32: create + native handle") {
     auto windowOpt = MakeHiddenWindow(800, 600);
     if (!windowOpt) return;
     Window& window = *windowOpt;
@@ -109,8 +110,7 @@ void TestCreateAndNativeHandle() {
     CHECK(window.NativeHandle().window == nullptr);
 }
 
-void TestKeyboardEvents() {
-    std::printf("[test] keyboard events\n");
+TEST_CASE("win32: keyboard events") {
     auto windowOpt = MakeHiddenWindow();
     if (!windowOpt) return;
     Window& window = *windowOpt;
@@ -162,8 +162,7 @@ void TestKeyboardEvents() {
     window.Close();
 }
 
-void TestTextInputEvents() {
-    std::printf("[test] text input events\n");
+TEST_CASE("win32: text input events") {
     auto windowOpt = MakeHiddenWindow();
     if (!windowOpt) return;
     Window& window = *windowOpt;
@@ -198,8 +197,7 @@ void TestTextInputEvents() {
     window.Close();
 }
 
-void TestTextInputToggle() {
-    std::printf("[test] text input toggle\n");
+TEST_CASE("win32: text input toggle") {
     auto windowOpt = MakeHiddenWindow();
     if (!windowOpt) return;
     Window& window = *windowOpt;
@@ -220,8 +218,7 @@ void TestTextInputToggle() {
     window.Close();
 }
 
-void TestMouseEvents() {
-    std::printf("[test] mouse events\n");
+TEST_CASE("win32: mouse events") {
     auto windowOpt = MakeHiddenWindow(800, 600);
     if (!windowOpt) return;
     Window& window = *windowOpt;
@@ -281,8 +278,7 @@ void TestMouseEvents() {
     window.Close();
 }
 
-void TestCloseRequest() {
-    std::printf("[test] close request\n");
+TEST_CASE("win32: close request") {
     auto windowOpt = MakeHiddenWindow();
     if (!windowOpt) return;
     Window& window = *windowOpt;
@@ -308,8 +304,7 @@ void TestCloseRequest() {
     CHECK(!window.IsOpen());
 }
 
-void TestResize() {
-    std::printf("[test] resize\n");
+TEST_CASE("win32: resize") {
     auto windowOpt = MakeHiddenWindow(400, 300);
     if (!windowOpt) return;
     Window& window = *windowOpt;
@@ -328,8 +323,7 @@ void TestResize() {
     window.Close();
 }
 
-void TestFullscreenToggle() {
-    std::printf("[test] fullscreen toggle\n");
+TEST_CASE("win32: fullscreen toggle") {
     auto windowOpt = MakeHiddenWindow(400, 300);
     if (!windowOpt) return;
     Window& window = *windowOpt;
@@ -355,8 +349,7 @@ void TestFullscreenToggle() {
     window.Close();
 }
 
-void TestMoveSemantics() {
-    std::printf("[test] move semantics\n");
+TEST_CASE("win32: move semantics") {
     auto windowOpt = MakeHiddenWindow();
     if (!windowOpt) return;
     Window& window = *windowOpt;
@@ -376,24 +369,47 @@ void TestMoveSemantics() {
     window.Close();
 }
 
-} // namespace
+TEST_CASE("win32: software scene CPU render + GDI present") {
+    using namespace Caeliverse::Examples;
 
-int main() {
-    TestInvalidDesc();
-    TestCreateAndNativeHandle();
-    TestKeyboardEvents();
-    TestTextInputEvents();
-    TestTextInputToggle();
-    TestMouseEvents();
-    TestCloseRequest();
-    TestResize();
-    TestFullscreenToggle();
-    TestMoveSemantics();
+    CheckSoftwareSceneTimeline();
 
-    if (gFailures == 0) {
-        std::printf("All CaeliverseBase window tests passed.\n");
-        return 0;
+    auto windowOpt = MakeHiddenWindow(640, 480);
+    REQUIRE(windowOpt.has_value());
+    Window& window = *windowOpt;
+
+    const int width = window.PixelWidth();
+    const int height = window.PixelHeight();
+    REQUIRE(width > 0);
+    REQUIRE(height == 480);
+
+    std::vector<std::uint8_t> frame(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4);
+    const char* fontPath = DefaultSoftwareSceneFontPath();
+    REQUIRE_MESSAGE(fontPath != nullptr, "CAELIVERSE_SOFTWARE_SCENE_FONT not defined");
+    std::string error;
+
+    // t=0: 黑底白字, 文字宽度 = 最短边 1/3; t=2.5: 暗红底黑字, 宽度 = 2/3 (放大)
+    REQUIRE_MESSAGE(RenderSoftwareScene(frame.data(), width, height, 0.0, fontPath, &error), error);
+    CheckSoftwareSceneFrame(frame.data(), width, height, 0.0);
+    REQUIRE_MESSAGE(RenderSoftwareScene(frame.data(), width, height, 2.5, fontPath, &error), error);
+    CheckSoftwareSceneFrame(frame.data(), width, height, 2.5);
+
+    // 从纯 CPU 缓冲经过 GDI StretchDIBits 真实写入窗口 DC
+    CHECK(PresentSoftwareScene(window, frame.data(), width, height));
+
+    // 背景 60s 六段关键时间点都渲染成功且底色/居中文字几何正确
+    for (const double t : {10.0, 20.0, 30.0, 40.0, 50.0, 60.0}) {
+        REQUIRE_MESSAGE(RenderSoftwareScene(frame.data(), width, height, t, fontPath, &error), error);
+        CheckSoftwareSceneFrame(frame.data(), width, height, t);
     }
-    std::printf("%d check(s) failed.\n", gFailures);
-    return 1;
+
+    // 非法参数与错误字体路径安全失败
+    CHECK(!RenderSoftwareScene(nullptr, width, height, 0.0, fontPath));
+    CHECK(!RenderSoftwareScene(frame.data(), 0, height, 0.0, fontPath));
+    CHECK(!RenderSoftwareScene(frame.data(), width, height, 0.0, nullptr));
+    std::string missingError;
+    CHECK(!RenderSoftwareScene(frame.data(), width, height, 0.0, "Z:/caeliverse/does-not-exist.ttf", &missingError));
+    CHECK(!missingError.empty());
+
+    window.Close();
 }

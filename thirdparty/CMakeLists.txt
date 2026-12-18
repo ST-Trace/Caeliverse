@@ -5,6 +5,46 @@
 # - 消费方优先链接 Caeliverse::<Name> 别名, 不直接依赖上游 target 命名;
 # - 子模块目录保持只读, 所有构建选项都在本文件中设置。
 
+# 第三方依赖统一放在 thirdparty/ 下, 由本文件统一配置
+# 子项目内部开关隔离:
+# zlib-ng / libpng / Jolt / doctest 等通过 option() 或自身 CMakeLists 会把大量内部开关
+# (PNG_*, ZLIB_*, JPH_*, CMAKE_THREAD_* 等) 写进工程 CMakeCache, 泄漏到后续 CaeliverseBase /
+# CaeliverseRHI 和下次配置。这里在引入所有子项目前快照整个 cache, 全部配置完成后还原:
+# 本文件之前已存在的条目恢复为原值, 子项目新建的条目删除, 使 cache 只保留工程自身的配置。
+function(caeliverse_thirdparty_cache_begin)
+    get_cmake_property(_vars CACHE_VARIABLES)
+    set_property(GLOBAL PROPERTY CAELIVERSE_THIRDPARTY_CACHE_VARS "${_vars}")
+    foreach(_v IN LISTS _vars)
+        get_property(_type CACHE "${_v}" PROPERTY TYPE)
+        get_property(_value CACHE "${_v}" PROPERTY VALUE)
+        set_property(GLOBAL PROPERTY "CAELIVERSE_THIRDPARTY_OLD_TYPE_${_v}" "${_type}")
+        set_property(GLOBAL PROPERTY "CAELIVERSE_THIRDPARTY_OLD_VALUE_${_v}" "${_value}")
+    endforeach()
+endfunction()
+
+function(caeliverse_thirdparty_cache_end)
+    get_cmake_property(_vars CACHE_VARIABLES)
+    get_property(_old_vars GLOBAL PROPERTY CAELIVERSE_THIRDPARTY_CACHE_VARS)
+    foreach(_v IN LISTS _vars)
+        list(FIND _old_vars "${_v}" _index)
+        if(_index GREATER -1)
+            get_property(_type GLOBAL PROPERTY "CAELIVERSE_THIRDPARTY_OLD_TYPE_${_v}")
+            get_property(_value GLOBAL PROPERTY "CAELIVERSE_THIRDPARTY_OLD_VALUE_${_v}")
+            get_property(_current CACHE "${_v}" PROPERTY VALUE)
+            if(NOT "${_current}" STREQUAL "${_value}")
+                if(NOT _type MATCHES "^(BOOL|FILEPATH|PATH|STRING|INTERNAL)$")
+                    set(_type STRING)
+                endif()
+                set("${_v}" "${_value}" CACHE "${_type}" "Restored after thirdparty configuration" FORCE)
+            endif()
+        else()
+            unset("${_v}" CACHE)
+        endif()
+    endforeach()
+endfunction()
+
+caeliverse_thirdparty_cache_begin()
+
 find_package(Threads REQUIRED)
 
 # 所有子项目默认构建静态库 (zlib-ng / Jolt / kcp 等会读取该变量)
@@ -47,11 +87,6 @@ add_library(Caeliverse::Png ALIAS png_static)
 # 再由这里按配置导入静态库 target: jpeg-static
 # ----------------------------------------------------------------------------
 include(ExternalProject)
-# CMake 4.5+: ExternalProject 默认把 CMAKE_INSTALL_PREFIX 指向构建树内的 INSTALL_DIR,
-# 避免外部项目误装到系统前缀 (这里已禁用安装步骤, 仅消除 CMP0225 作者警告)
-if(POLICY CMP0225)
-    cmake_policy(SET CMP0225 NEW)
-endif()
 # CMake 4.5+: ExternalProject 默认把 CMAKE_INSTALL_PREFIX 指向构建树内的 INSTALL_DIR,
 # 避免外部项目误装到系统前缀 (这里已禁用安装步骤, 仅消除 CMP0225 作者警告)
 if(POLICY CMP0225)
@@ -221,3 +256,12 @@ target_link_libraries(asio INTERFACE Threads::Threads)
 if(WIN32)
     target_link_libraries(asio INTERFACE ws2_32 mswsock)
 endif()
+
+# ----------------------------------------------------------------------------
+# freetype: 字体光栅化 (CPU 软件渲染文字用)
+# 接入细节与选项集中在 cmake/CaeliverseFreetype.cmake (Emscripten 精简构建共用)
+# ----------------------------------------------------------------------------
+include("${CMAKE_SOURCE_DIR}/cmake/CaeliverseFreetype.cmake")
+
+# 还原第三方子项目改写的 cache, 避免内部开关泄漏到整个工程与后续配置
+caeliverse_thirdparty_cache_end()
