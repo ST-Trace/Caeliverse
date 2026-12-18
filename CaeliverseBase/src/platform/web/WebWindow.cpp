@@ -128,6 +128,56 @@ EM_JS(void, CaeliverseWebSetCanvasFullscreenSize, (const char* selector, int ful
   }
 });
 
+// 监听 canvas 布局尺寸变化 (ResizeObserver, 例如响应式 CSS/视口变化/全屏) 与
+// devicePixelRatio 变化 (matchMedia resolution, 例如浏览器缩放/跨屏拖动)。
+// 触发时派发 window resize 事件, 复用已注册的 Emscripten resize 回调同步指标。
+EM_JS(void, CaeliverseWebInstallLayoutObservers, (const char* selector), {
+  var el = document.querySelector(UTF8ToString(selector));
+  if (!el) return;
+  function notify() {
+    window.dispatchEvent(new Event('resize'));
+  }
+  if (typeof ResizeObserver !== 'undefined' && !el.__caeliverseResizeObserver) {
+    el.__caeliverseResizeObserver = new ResizeObserver(function() { notify(); });
+    el.__caeliverseResizeObserver.observe(el);
+  }
+  function armDpr() {
+    if (!window.matchMedia) return;
+    var dpr = (window.devicePixelRatio > 0) ? window.devicePixelRatio : 1;
+    var mq = null;
+    try {
+      mq = window.matchMedia('(resolution: ' + dpr + 'dppx)');
+    } catch (e) {
+      return;
+    }
+    if (!mq) return;
+    var handler = function() { armDpr(); notify(); };
+    if (mq.addEventListener) mq.addEventListener('change', handler, { once: true });
+    else if (mq.addListener) mq.addListener(handler);
+    el.__caeliverseDprQuery = mq;
+    el.__caeliverseDprHandler = handler;
+  }
+  armDpr();
+});
+
+EM_JS(void, CaeliverseWebDisposeLayoutObservers, (const char* selector), {
+  var el = document.querySelector(UTF8ToString(selector));
+  if (!el) return;
+  if (el.__caeliverseResizeObserver) {
+    el.__caeliverseResizeObserver.disconnect();
+    el.__caeliverseResizeObserver = null;
+  }
+  if (el.__caeliverseDprQuery && el.__caeliverseDprHandler) {
+    if (el.__caeliverseDprQuery.removeEventListener) {
+      el.__caeliverseDprQuery.removeEventListener('change', el.__caeliverseDprHandler);
+    } else if (el.__caeliverseDprQuery.removeListener) {
+      el.__caeliverseDprQuery.removeListener(el.__caeliverseDprHandler);
+    }
+    el.__caeliverseDprQuery = null;
+    el.__caeliverseDprHandler = null;
+  }
+});
+
 EM_JS(void, CaeliverseWebFocusCanvas, (const char* selector), {
   var el = document.querySelector(UTF8ToString(selector));
   if (el && el.focus) {
@@ -453,6 +503,7 @@ public:
         _state._focused = _state._visible && CaeliverseWebHasDocumentFocus() != 0;
 
         RegisterCallbacks();
+        CaeliverseWebInstallLayoutObservers(selector);
         if (desc.fullscreen) {
             // 全屏请求可能因缺少用户手势被排队 (defer=true), 实际状态以 fullscreenchange 为准。
             emscripten_request_fullscreen(selector, true);
@@ -464,7 +515,8 @@ public:
         if (_closed) return false;
         if (std::this_thread::get_id() != _threadId) return false;
         const char* const selector = _canvasSelector.c_str();
-        // 退出真实全屏并移除尚未触发的排队请求 (非全屏时调用也安全)。
+        // 先停止布局/DPR 观察器, 再退出真实全屏并恢复 canvas 显示与内联样式。
+        CaeliverseWebDisposeLayoutObservers(selector);
         emscripten_exit_fullscreen();
         CaeliverseWebSetCanvasFullscreenSize(selector, 0);
         CaeliverseWebSetCanvasShown(selector, 1);
@@ -479,6 +531,11 @@ public:
 
     void Pump() override {
         // 浏览器事件由回调在发生时入队，无需额外轮询原生消息。
+        // 兜底检测 DPR 变化: 某些环境 (浏览器缩放/CDP 模拟) 只改 devicePixelRatio 而不派发
+        // resize 或 matchMedia change; 每次事件轮询时比较一次, 变化则同步并推送 ScaleChanged。
+        if (!_closed && std::fabs(CurrentDpr() - static_cast<double>(_state._scale)) > 1e-4) {
+            SyncMetrics(true);
+        }
     }
 
     void SetTitle(std::string_view title) override {

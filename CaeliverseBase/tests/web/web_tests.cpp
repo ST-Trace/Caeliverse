@@ -128,6 +128,31 @@ EM_JS(double, TestCanvasCssHeight, (const char* selector), {
   return el ? el.getBoundingClientRect().height : 0.0;
 });
 
+// 直接改 canvas 的 CSS 尺寸 (模拟响应式 CSS / 页面布局变化), 随后由调用方派发 window resize
+// 触发后端 SyncMetrics (真实浏览器中 ResizeObserver 也会自动派发同一事件)。
+EM_JS(void, TestSetCanvasCssSize, (const char* selector, double width, double height), {
+  var el = document.querySelector(UTF8ToString(selector));
+  if (!el) return;
+  el.style.width = width + 'px';
+  el.style.height = height + 'px';
+});
+
+// 检查是否仍存在 emcc 默认 shell 的工具条/状态/输出框/logo 等 UI (应为 0)。
+EM_JS(int, TestHasLegacyShellUi, (), {
+  return (document.getElementById('controls') || document.getElementById('output') ||
+          document.getElementById('status') || document.getElementById('spinner') ||
+          document.querySelector('.emscripten, .emscripten_border, a[href*="emscripten.org"]')) ? 1 : 0;
+});
+
+// canvas 上的布局观察器状态: 1 观察中, 2 已断开, 0 未安装, -1 找不到 canvas。
+EM_JS(int, TestResizeObserverState, (const char* selector), {
+  var el = document.querySelector(UTF8ToString(selector));
+  if (!el) return -1;
+  if (el.__caeliverseResizeObserver === undefined) return 0;
+  if (el.__caeliverseResizeObserver === null) return 2;
+  return 1;
+});
+
 EM_JS(int, TestCanvasDisplayNone, (const char* selector), {
   var el = document.querySelector(UTF8ToString(selector));
   return (el && el.style.display === 'none') ? 1 : 0;
@@ -354,6 +379,23 @@ bool Approx(double a, double b, double eps = 1e-3) {
 
 // ---- 用例 ----
 
+TEST_CASE("web: minimal shell (no emcc toolbar) + layout observers") {
+    CHECK(TestHasLegacyShellUi() == 0);
+    CHECK(TestCanvasExistsAsCanvas("#canvas") == 1);
+
+    TestResetEnvironment();
+    auto windowOpt = MakeWindow();
+    if (!windowOpt) return;
+    Window& window = *windowOpt;
+
+    CHECK(TestResizeObserverState("#canvas") == 1);
+    CHECK(TestCanvasBufferWidth("#canvas") == 320);
+    CHECK(TestCanvasBufferHeight("#canvas") == 240);
+
+    window.Close();
+    CHECK(TestResizeObserverState("#canvas") == 2);
+}
+
 TEST_CASE("web: create default canvas + native handle + title") {
     TestResetEnvironment();
     auto windowOpt = MakeWindow();
@@ -529,6 +571,90 @@ TEST_CASE("web: SetSize / Resized / devicePixelRatio / ScaleChanged") {
     }
     CHECK(TestCanvasBufferWidth("#canvas") == 200);
     CHECK(TestCanvasBufferHeight("#canvas") == 100);
+
+    // 仅 DPR 变化且没有 resize/fullscreenchange 等事件 (例如部分浏览器的缩放路径):
+    // 下一次事件轮询 (Pump) 兜底发现并推送 ScaleChanged, 帧缓冲按新 DPR 重建。
+    TestSetDpr(2.0);
+    if (ExpectSingleEvent(window, EventType::ScaleChanged, event)) {
+        CHECK(Approx(event.scale, 2.0));
+        CHECK(event.width == 200 && event.height == 100);
+        CHECK(event.pixelWidth == 400 && event.pixelHeight == 200);
+    }
+    CHECK(Approx(window.Scale(), 2.0));
+    CHECK(window.PixelWidth() == 400 && window.PixelHeight() == 200);
+    CHECK(TestCanvasBufferWidth("#canvas") == 400);
+    CHECK(TestCanvasBufferHeight("#canvas") == 200);
+
+    TestSetDpr(1.0);
+    if (ExpectSingleEvent(window, EventType::ScaleChanged, event)) {
+        CHECK(Approx(event.scale, 1.0));
+        CHECK(event.width == 200 && event.height == 100);
+        CHECK(event.pixelWidth == 200 && event.pixelHeight == 100);
+    }
+    CHECK(TestCanvasBufferWidth("#canvas") == 200);
+    CHECK(TestCanvasBufferHeight("#canvas") == 100);
+
+    window.Close();
+}
+
+TEST_CASE("web: layout resize / DPR mapping / pointer logical coords") {
+    TestResetEnvironment();
+    auto windowOpt = MakeWindow();
+    if (!windowOpt) return;
+    Window& window = *windowOpt;
+
+    // DPR 1 -> 2: CSS 尺寸不变, 帧缓冲 = CSS * DPR; ScaleChanged 携带新物理像素
+    TestSetDpr(2.0);
+    TestDispatchWindowEvent("resize");
+    Event event;
+    if (ExpectSingleEvent(window, EventType::ScaleChanged, event)) {
+        CHECK(Approx(event.scale, 2.0));
+        CHECK(event.width == 320 && event.height == 240);
+        CHECK(event.pixelWidth == 640 && event.pixelHeight == 480);
+    }
+    CHECK(window.Width() == 320 && window.Height() == 240);
+    CHECK(window.PixelWidth() == 640 && window.PixelHeight() == 480);
+    CHECK(TestCanvasBufferWidth("#canvas") == 640);
+    CHECK(TestCanvasBufferHeight("#canvas") == 480);
+
+    // DPR=2 时指针事件仍是 CSS/逻辑坐标 (不乘 DPR): 60,40 -> 60,40
+    // (EmscriptenMouseEvent.clientX/Y 为 32 位整数, 小数由后端结合 canvas rect 计算 delta)
+    TestDispatchMouse("#canvas", "mousedown", 60, 40, 0, 1, 0, 0, 0, 0);
+    if (ExpectSingleEvent(window, EventType::MouseButtonDown, event)) {
+        CHECK(Approx(event.x, 60) && Approx(event.y, 40));
+    }
+    TestDispatchMouse("window", "mouseup", 60, 40, 0, 0, 0, 0, 0, 0);
+    ExpectSingleEvent(window, EventType::MouseButtonUp, event);
+
+    // 布局/CSS 尺寸变化 (浏览器视口或页面布局驱动): 400x300 CSS, DPR=2 -> 800x600 帧缓冲
+    TestSetCanvasCssSize("#canvas", 400, 300);
+    TestDispatchWindowEvent("resize");
+    if (ExpectSingleEvent(window, EventType::Resized, event)) {
+        CHECK(event.width == 400 && event.height == 300);
+        CHECK(event.pixelWidth == 800 && event.pixelHeight == 600);
+        CHECK(Approx(event.scale, 2.0));
+    }
+    CHECK(window.Width() == 400 && window.Height() == 300);
+    CHECK(window.PixelWidth() == 800 && window.PixelHeight() == 600);
+    CHECK(TestCanvasBufferWidth("#canvas") == 800);
+    CHECK(TestCanvasBufferHeight("#canvas") == 600);
+    CHECK(Approx(TestCanvasCssWidth("#canvas"), 400.0));
+    CHECK(Approx(TestCanvasCssHeight("#canvas"), 300.0));
+
+    // 无变化 resize 不重复上报
+    TestDispatchWindowEvent("resize");
+    ExpectNoEvents(window);
+
+    // DPR 2 -> 1: ScaleChanged 携带新的逻辑与物理尺寸
+    TestSetDpr(1.0);
+    TestDispatchWindowEvent("resize");
+    if (ExpectSingleEvent(window, EventType::ScaleChanged, event)) {
+        CHECK(Approx(event.scale, 1.0));
+        CHECK(event.width == 400 && event.height == 300);
+        CHECK(event.pixelWidth == 400 && event.pixelHeight == 300);
+    }
+    CHECK(TestCanvasBufferWidth("#canvas") == 400);
+    CHECK(TestCanvasBufferHeight("#canvas") == 300);
 
     window.Close();
 }
@@ -1085,6 +1211,19 @@ TEST_CASE("web: fullscreenchange state / CSS size") {
     CHECK(Approx(TestCanvasCssWidth("#canvas"), static_cast<double>(window.Width()), 1.0));
     CHECK(Approx(TestCanvasCssHeight("#canvas"), static_cast<double>(window.Height()), 1.0));
 
+    // 进入全屏会改 CSS 与 canvas 后备尺寸 (清空画布): 按新像素尺寸重绘后可正常呈现
+    {
+        const int pw = window.PixelWidth();
+        const int ph = window.PixelHeight();
+        std::vector<std::uint8_t> frame(static_cast<std::size_t>(pw) * static_cast<std::size_t>(ph) * 4);
+        std::string error;
+        REQUIRE_MESSAGE(Caeliverse::Examples::RenderSoftwareScene(frame.data(), pw, ph, 0.0,
+                                                                  Caeliverse::Examples::DefaultSoftwareSceneFontPath(), &error),
+                        error);
+        REQUIRE(Caeliverse::Examples::PresentSoftwareScene(window, frame.data(), pw, ph));
+        CHECK(TestCanvasPixelMatches("#canvas", 0, 0, 0, 0, 0, 255) == 1);
+    }
+
     // 全屏时 SetSize 忽略
     window.SetSize(500, 500);
     ExpectNoEvents(window);
@@ -1104,6 +1243,17 @@ TEST_CASE("web: fullscreenchange state / CSS size") {
     CHECK(TestCanvasBufferWidth("#canvas") == 320);
     CHECK(TestCanvasBufferHeight("#canvas") == 240);
     CHECK(Approx(TestCanvasCssWidth("#canvas"), 320.0));
+
+    // 退出全屏同样恢复 CSS 尺寸并清空画布: 按恢复尺寸重新渲染/呈现可找回画面
+    {
+        std::vector<std::uint8_t> frame(320u * 240u * 4u);
+        std::string error;
+        REQUIRE_MESSAGE(Caeliverse::Examples::RenderSoftwareScene(frame.data(), 320, 240, 0.0,
+                                                                  Caeliverse::Examples::DefaultSoftwareSceneFontPath(), &error),
+                        error);
+        REQUIRE(Caeliverse::Examples::PresentSoftwareScene(window, frame.data(), 320, 240));
+        CHECK(TestCanvasPixelMatches("#canvas", 0, 0, 0, 0, 0, 255) == 1);
+    }
 
     // 重复事件不重复上报
     TestSetFullscreenElement("#canvas", 0);
@@ -1260,6 +1410,22 @@ TEST_CASE("web: software scene CPU render + canvas present") {
 
     // 帧尺寸与 canvas 不一致时应拒绝呈现
     CHECK(!PresentSoftwareScene(window, frame.data(), width - 1, height));
+
+    // 窗口尺寸变化 (SetSize / 浏览器 resize) 会重建 canvas 后备并清空画布:
+    // 旧尺寸帧拒绝呈现, 按新尺寸重绘后可继续呈现。
+    window.SetSize(320, 240);
+    {
+        Event event;
+        if (ExpectSingleEvent(window, EventType::Resized, event)) {
+            CHECK(event.width == 320 && event.height == 240);
+            CHECK(event.pixelWidth == 320 && event.pixelHeight == 240);
+        }
+    }
+    CHECK(!PresentSoftwareScene(window, frame.data(), width, height));
+    std::vector<std::uint8_t> resizedFrame(320u * 240u * 4u);
+    REQUIRE_MESSAGE(RenderSoftwareScene(resizedFrame.data(), 320, 240, 0.0, fontPath, &error), error);
+    REQUIRE(PresentSoftwareScene(window, resizedFrame.data(), 320, 240));
+    CHECK(TestCanvasPixelMatches("#canvas", 0, 0, 0, 0, 0, 255) == 1);
 
     // 非法参数安全失败
     CHECK(!RenderSoftwareScene(nullptr, width, height, 0.0, fontPath));

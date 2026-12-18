@@ -181,6 +181,10 @@ if(CAELIVERSE_BUILD_EXAMPLES OR CAELIVERSE_BUILD_TESTS)
         message(FATAL_ERROR "CaeliverseBase: software scene font asset not found: ${CAELIVERSE_SOFTWARE_SCENE_FONT}")
     endif()
 
+    if(EMSCRIPTEN)
+        include("${CMAKE_SOURCE_DIR}/cmake/CaeliverseEmscripten.cmake")
+    endif()
+
     function(caeliverse_configure_software_scene target)
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/examples")
         target_link_libraries(${target} PRIVATE Caeliverse::Freetype)
@@ -192,6 +196,8 @@ if(CAELIVERSE_BUILD_EXAMPLES OR CAELIVERSE_BUILD_TESTS)
             target_link_options(${target} PRIVATE
                 "--preload-file=${CAELIVERSE_SOFTWARE_SCENE_FONT}@/software_scene_font.ttf"
             )
+            # 共用最小 HTML 外壳: 去掉 emcc 默认工具条/logo/输出框, 避免旧全屏实现冲突。
+            caeliverse_configure_emscripten_shell(${target})
         else()
             target_compile_definitions(${target} PRIVATE
                 "CAELIVERSE_SOFTWARE_SCENE_FONT=\"${CAELIVERSE_SOFTWARE_SCENE_FONT}\""

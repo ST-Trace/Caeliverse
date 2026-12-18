@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Caeliverse</title>
+  <style>
+    /* 最小页面外壳: 只保留 canvas; 不包含 emcc 默认 shell 的 logo/状态条/控制面板/输出框。 */
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #000;
+    }
+    #canvas {
+      display: block;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: #000;
+      outline: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #caeliverse-test-result {
+      position: fixed;
+      left: 0;
+      top: 0;
+      margin: 0;
+      padding: 4px;
+      max-width: 100vw;
+      max-height: 100vh;
+      overflow: auto;
+      background: rgba(0, 0, 0, 0.75);
+      color: #fff;
+      font: 12px/1.35 monospace;
+      white-space: pre-wrap;
+      z-index: 10;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
+  <script>
+    var Module = {
+      canvas: document.getElementById('canvas'),
+      print: function(text) { console.log(text); },
+      printErr: function(text) { console.error(text); },
+      setStatus: function() {}
+    };
+  </script>
+  {{{ SCRIPT }}}
+</body>
+</html>

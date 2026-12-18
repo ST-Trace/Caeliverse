@@ -67,15 +67,15 @@
 - `CaeliverseBase/examples/window_demo.cpp`：`CaeliverseWindowDemo`，演示窗口创建、事件循环、按键/文本/IME、鼠标与全屏切换；非 Web 主循环按 60 FPS 节拍（Win32 `timeBeginPeriod(1)`）运行 CPU 软件渲染场景并每秒打印 `[fps] ... (avg render/present ms)`；Win32 下用窗口子类化在拖动/缩放模态循环内持续渲染（详见 §1.11）。
 - 软件渲染场景（`examples/software_scene.hpp/.cpp` + `examples/software_present_{win32,web,stub}.cpp` + `assets/LiberationSansBold.ttf`，OFL 1.1）：纯 CPU 计算 RGBA8 帧缓冲再呈现到窗口，不依赖图形 API。`EvaluateSoftwareScene(seconds)` 解析计算：背景 `fmod(t,60)` 每 10 s 一段，黑→红→黑→绿→绿→黑→蓝→蓝→黑（整循环 60 s）；居中文字 `"Caeliverse Window Test"` 颜色在 5 s 内白↔黑三角变化，宽度按窗口最短边在 1/3↔2/3 之间循环（周期 5 s）。`SoftwareSceneRenderer` 跨帧缓存 FreeType library/face、参考字宽与当前字号字形，`Render` 做背景 32 位填充 + 灰阶 alpha 混合；`RenderSoftwareScene` 为单帧便捷入口；`PresentSoftwareScene` 在 Win32 经常驻 DIB Section + `BitBlt`、在 Web 经缓存的 canvas 2D context/`ImageData` `putImageData` 呈现，其他平台 stub 返回 `false`。校验逻辑在 `tests/shared/software_scene_checks.hpp`（时间轴采样 + 渲染帧四角/文字包围盒宽度/中心检查）。
 - `CaeliverseBase/tests/win32/window_tests.cpp`：`CaeliverseBaseWindowTests`，改用 **doctest**（链接 `Caeliverse::DoctestMain`），隐藏窗口 + `PostMessage` 共 11 个 `TEST_CASE` / 243 项断言：非法参数、创建与句柄/非阻塞轮询、键盘（重复/扩展键/小键盘/`VK_PROCESSKEY` 过滤）、文本与代理对、输入开关、鼠标（进入/移动增量/按键/滚轮）、关闭请求与幂等关闭、`SetSize`、全屏切换、移动语义、**软件场景 CPU 渲染 + GDI 呈现**（时间轴、帧像素校验、`PresentSoftwareScene` 成功、非法参数与缺失字体报错）。
-- `CaeliverseBase/tests/web/web_tests.cpp`：改用 **doctest** 无异常模式（`DOCTEST_CONFIG_IMPLEMENT` + `DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS` + 自定义 `main`，输出汇总写 DOM），12 个用例 / 479 项断言，含 **软件场景 CPU 渲染 + canvas 2D 呈现**（`putImageData` 后读回四角像素在 0/2.5/10/20/30/40/50/60 s 与期望颜色一致）。
+- `CaeliverseBase/tests/web/web_tests.cpp`：改用 **doctest** 无异常模式（`DOCTEST_CONFIG_IMPLEMENT` + `DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS` + 自定义 `main`，输出汇总写 DOM），当前 14 个用例 / 540 项断言（2026-12-19 扩充最小 shell/布局观察器、布局 resize/DPR/指针逻辑坐标、全屏/尺寸变化后重绘呈现像素校验，见 §1.12），含 **软件场景 CPU 渲染 + canvas 2D 呈现**（`putImageData` 后读回四角像素在 0/2.5/10/20/30/40/50/60 s 与期望颜色一致）。
 - `CaeliverseRHI/tests/webgpu_tests.cpp`：改用 doctest（`Caeliverse::DoctestMain`）。
-- 已验证：**Debug 与 Release 构建及 `ctest --preset msvc-x64-debug` / `msvc-x64-release` 均 2/2 通过**（`CaeliverseBase.Window`、`CaeliverseRHI.WebGPU`）；`ctest --preset web` 1/1 通过（doctest `12 test cases / 479 assertions / 0 failed`）；Win32 doctest 输出 `11 test cases / 243 assertions / 0 failed`。
+- 已验证：**Debug 与 Release 构建及 `ctest --preset msvc-x64-debug` / `msvc-x64-release` 均 2/2 通过**（`CaeliverseBase.Window`、`CaeliverseRHI.WebGPU`）；`ctest --preset web` 1/1 通过（doctest 当前 `14 test cases / 540 assertions / 0 failed`，见 §1.12）；Win32 doctest 输出 `11 test cases / 243 assertions / 0 failed`。
 - 冒烟：实际启动 `CaeliverseWindowDemo.exe` 创建窗口并运行软件渲染场景数秒无异常；无头 Edge 打开 Web 版 Demo 控制台输出 `platform=7`、`software render scene`。
 
 ### 1.6 第三方依赖
 
 - 10 个依赖以 git submodule（浅克隆，`.gitmodules` 记录 `shallow = true`）引入 `thirdparty/`，固定到稳定 tag：quill v14.1.0、doctest v2.5.3、JoltPhysics v5.7.0、kcp 2.1.1、asio asio-1-39-0、glaze v9.1.0、libpng v1.6.59、libjpeg-turbo 3.2.1、zlib-ng 2.2.5、**freetype VER-2-14-3**（commit `0a0221a`，CPU 字体光栅化）；清单与接入说明见 `thirdparty/README.md`。
-- **例外**：WebGPU 实现 wgpu-native **不是** submodule，也不在 `thirdparty/` 内，由 `cmake/FindWGPUNative.cmake` 按需下载到构建目录（见 §1.8 与 `thirdparty/README.md` §5）。
+- **例外**：WebGPU 实现 wgpu-native **不是** submodule，也不在 `thirdparty/` 内，由 `cmake/FindWGPUNative.cmake` 按需下载到构建目录（见 §1.8 与 `CaeliverseRHI/API.md` §1.1）。
 - 根 `CMakeLists.txt` 在 `CaeliverseBase` 之前 `add_subdirectory(thirdparty)`；全部按静态库 / header-only 接入，关闭各库自带测试、示例、工具与安装规则，统一暴露 `Caeliverse::Quill`、`Doctest`、`DoctestMain`、`Jolt`、`Kcp`、`Asio`、`Glaze`、`Zlib`、`Png`、`Jpeg`、`Freetype` 别名。
 - 特殊处理：`cmake/FindZLIB.cmake` 让 libpng 复用 zlib-ng 的 `ZLIB::ZLIB`；libjpeg-turbo 因上游禁止 `add_subdirectory()` 改用 `ExternalProject_Add()` 独立构建并按配置导入 `jpeg-static`（仅核心 libjpeg API；TurboJPEG 内嵌自有 zlib，与 zlib-ng 链接会重复符号，故关闭）；Jolt 关闭 GPU compute（DX12/VK/MTL）只保留 CPU compute；asio 手写 INTERFACE target；FreeType 通过 `cmake/CaeliverseFreetype.cmake` 只保留核心光栅化（关闭 zlib/bzip2/png/harfbuzz/brotli 与安装规则）。
 - **缓存隔离**：`thirdparty/CMakeLists.txt` 用 `caeliverse_thirdparty_cache_begin/end()` 在配置子项目前后快照并还原 `CMakeCache.txt`，子项目内部开关（`PNG_TESTS`、`ZLIB_COMPAT`、`JPH_USE_DX12`、`ENABLE_INSTALL`、`DOCTEST_WITH_TESTS`、`QUILL_BUILD_TESTS`、`glaze_INSTALL` 等）不再泄漏到工程 cache。
@@ -118,7 +118,7 @@
   - `CaeliverseBase/CMakeLists.txt` 新增 `CMAKE_SYSTEM_NAME STREQUAL "Emscripten"` 分支编译 `WebWindow.cpp`；示例 `CaeliverseWindowDemo` 产出 `.html`（Emscripten 下 `window_demo.cpp` 改用 `emscripten_set_main_loop_arg` 驱动，其余平台仍为阻塞主循环 + 1 ms 休眠）；新增测试目标 `CaeliverseBaseWebTests`（`tests/web/web_tests.cpp`）与 Python 无头浏览器驱动 `tests/web/run_web_tests.py`，有 Python3 时注册 CTest `CaeliverseBase.Web`；Emscripten 目标加 `-sALLOW_MEMORY_GROWTH=1 -sEXIT_RUNTIME=1`。
 - 验证（2026-12-18，Windows x64 + Emscripten 7.0.5 + 无头 Edge `--headless=new --dump-dom`）：
   - 配置/构建成功（`emcmake cmake -S . -B build/web -G Ninja ...`），产出 `build/web/bin/CaeliverseWindowDemo.{html,js,wasm,data}` 与 `CaeliverseBaseWebTests.{html,js,wasm,data}`。
-  - `ctest --test-dir build/web`：`CaeliverseBase.Web` 通过；后续迁移 doctest 后为 **12 个用例 / 479 项断言 0 失败**（见 `CaeliverseBase/API.md` §3.4 覆盖清单）。
+  - `ctest --test-dir build/web`：`CaeliverseBase.Web` 通过；后续迁移 doctest 后为 12 个用例 / 479 项断言，2026-12-19 扩充至 **14 个用例 / 540 项断言**（见 §1.12 与 `CaeliverseBase/API.md` §3.4 覆盖清单）。
   - 冒烟：无头 Edge 打开 `CaeliverseWindowDemo.html`，控制台输出 `window created: 1280x720 logical, 1280x720 px, scale=1.00, platform=7 (Web), window=<非空>, display=0`、`Esc = close | ...`；页面 `<title>` 更新为 `Caeliverse - Window Demo (Esc to close)`，canvas 内联样式 `width:1280px;height:720px;touch-action:none;user-select:none`。
   - 未验证/限制：真实用户手势触发全屏与 `requestFullscreen` 成功路径、真实触摸硬件、真实输入法、共享内存多线程（`-pthread`）构建；单页建议只创建一个 Web 窗口（键盘/焦点/resize 监听在 `window` 上）。详见 `CaeliverseBase/API.md` §3.5 与 `docs/Question.md`。
 
@@ -144,6 +144,27 @@
   - 处理：在示例层对 HWND 用 `SetWindowLongPtrW(GWLP_WNDPROC)` 子类化并转发给 Base 原窗口过程：`WM_ENTERSIZEMOVE` 启动 10 ms 定时器在模态循环内持续渲染/呈现，`WM_EXITSIZEMOVE` 停表补帧，`WM_SIZE` 先交 Base 更新尺寸后再渲染，`WM_PAINT` 后 `ValidateRect` 并渲染，`WM_ERASEBKGND` 返回 1 跳过黑色背景刷；Base 公共 API 与事件语义不变（`Moved`/`Resized` 仍入队，拖动结束后由主循环处理）。
 - 验证：MSVC Debug/Release 构建通过，`ctest --preset msvc-x64-debug|release` 2/2 通过；Web 构建通过、`ctest --preset web` 1/1 通过（5.75 s）；Demo Debug/Release 运行输出 60 FPS，并用脚本向窗口投递 `WM_ENTERSIZEMOVE` / `WM_SIZE` / `WM_EXITSIZEMOVE` / `WM_CLOSE` 冒烟通过；真实鼠标拖动路径待人工确认。
 
+### 1.12 Web 窗口修复：最小外壳 / 视口缩放 / 全屏 / resize (2026-12-19)
+
+> 仅修复 Web 窗口问题（去掉 emcc 默认模板窗口、视口缩放、全屏与退出全屏显示、resize）；**未接入 WebGPU**（用户澄清未要求 WebGPU 导出，`CaeliverseRHI` 与 Web 构建选项保持不变）。
+
+- **去掉 emcc 默认模板 UI**：
+  - 新增 `CaeliverseBase/assets/web_shell.html`：仅含 `<canvas id="canvas" tabindex="0">`、必要样式与 `Module` 配置（`canvas` 关联、`print/printErr` 写 console、静默 `setStatus`），无 logo/`#status`/`#controls`/`<textarea id="output">`/`emscripten_border`。
+  - 新增 `cmake/CaeliverseEmscripten.cmake`：校验 shell 存在；`caeliverse_configure_emscripten_shell(<target>)` 追加 `--shell-file=<abs>`。`CaeliverseBase/CMakeLists.txt` 在 Emscripten 下 `include(...)` 并在 `caeliverse_configure_software_scene()` 中为所有示例/测试目标调用（`CaeliverseWindowDemo`、`CaeliverseBaseWebTests`）。
+  - 默认 shell 的 Fullscreen 按钮走旧 `Module.requestFullscreen`（`libbrowser.js` 包装 div），与 Base 直接 `canvas.requestFullscreen()` 冲突导致全屏黑屏；移除后全屏入口为 Demo 的 F11 / 宿主调用 `Window::SetFullscreen`。
+- **视口缩放与 resize**：
+  - `WebWindow.cpp` 新增 `CaeliverseWebInstallLayoutObservers` / `CaeliverseWebDisposeLayoutObservers`：`ResizeObserver` 监听 canvas 布局尺寸，`matchMedia('(resolution: Xdppx)')` 监听 DPR，触发时派发合成 `window resize` 复用 `ResizeCallback → SyncMetrics(true)`；`CloseNative` 先断开观察器。
+  - `Pump()` 增加 DPR 兜底：每次事件轮询比较 `devicePixelRatio` 与 `_state._scale`，不同则 `SyncMetrics(true)`（修复仅改 DPR 不派发 `resize`/媒体查询事件的场景；已在无头 Edge + CDP 复现并验证修复）。
+  - 统一映射：逻辑尺寸 = canvas CSS 像素，`scale = devicePixelRatio`，帧缓冲 = `round(CSS × DPR)`；仅尺寸变化发 `Resized`，DPR 变化优先发 `ScaleChanged`；指针仍为相对 canvas 的逻辑坐标（`clientX/Y - rect.left/top`）。
+  - `window_demo.cpp`（Emscripten）：`CaeliverseDemoFillViewport` 在窗口创建后把 canvas 内联宽高设为 `100vw/100vh` 并触发一次 resize；`PollAndHandle` 返回是否遇到 `Resized`/`ScaleChanged`，`Tick` 以此强制 `RenderSoftwareFrame(force=true)`（尺寸变化自动重建帧缓冲）；`PresentSoftwareScene` 失败改为向 `stderr` 提示一次，不再静默吞掉。
+- **全屏 / 退出全屏显示**：
+  - `emscripten_request_fullscreen("#canvas", …)` 直接对 canvas 元素请求全屏（`document.fullscreenElement === canvas`）；`HandleFullscreenChange` 进入时保存 canvas 内联宽高并设 `100vw/100vh`，退出恢复原值，随后 `SyncMetrics(true)` 上报 `Resized`/`ScaleChanged`；改 `canvas.width/height` 会清空画布，宿主按新尺寸重绘后即恢复画面（Demo 强制重绘 + 重建帧缓冲）。
+- **测试与验证**：
+  - `tests/web/web_tests.cpp` 新增/扩充：`web: minimal shell (no emcc toolbar) + layout observers`（无遗留 UI、观察器安装/关闭断开）、`web: layout resize / DPR mapping / pointer logical coords`（DPR 1↔2、CSS 尺寸变化、`Resized`/`ScaleChanged` 字段、canvas 后备尺寸、指针逻辑坐标、无变化不重复上报）、仅 DPR 变化无事件时的 `Pump` 兜底、全屏进入/退出后按新尺寸重绘/呈现并校对像素、`SetSize` 重建画布后旧帧拒绝与新尺寸重绘呈现。
+  - `ctest --preset web`：14 个用例 / 540 项断言全部通过。
+  - 无头 Edge 实测 Demo：640×360 与 900×500 视口截图均只显示 canvas（无模板 UI）、软件场景正常绘制；CDP `Emulation.setDeviceMetricsOverride` 连续改视口/DPR：canvas CSS 始终等于视口、buffer = CSS × DPR（含 500×300@1 → @2 仅 DPR 变化，buffer 500×300 → 1000×600）；CDP 真实 `requestFullscreen`/`exitFullscreen` 成功且退出后尺寸恢复。
+  - 待人工确认：真实浏览器 F11 手势全屏、Esc 退出、不同显示器间拖动 DPR 切换；真实触摸/输入法仍不在本轮范围。
+
 ## 2. 当前环境
 
 - Windows，CMake 4.5.1，Visual Studio 18 2026 BuildTools，MSVC 14.52（`/std:c++latest` 下 `__cplusplus = 202400L`）。
@@ -156,7 +177,7 @@
 
 - 平台后端验证：X11/Wayland、macOS、Android、iOS 代码已实现并接入 CMake，但均未在对应平台编译/运行验证（Web 已实现并通过无头 Edge 自动化测试）。
 - 软件渲染场景的呈现层：仅 Win32（GDI）与 Web（canvas 2D）实现；X11/Wayland/macOS/Android/iOS 走 `software_present_stub.cpp` 返回 `false`，未实现各平台呈现，也没有对应平台测试环境。
-- Web 后端限制：无 IME 预编辑；单页建议单窗口；全屏需用户手势且真实全屏路径未人工验证；`Minimize/Maximize` no-op、无 `Moved`；触摸压力恒 0；未支持 `-pthread` 构建；浏览器端 WebGPU 未接入（`CaeliverseRHI` 在 Emscripten 下跳过）；其余第三方库未适配 Emscripten（`CAELIVERSE_BUILD_THIRDPARTY` 默认 OFF，仅 FreeType 在需要软件渲染时按需单独构建）。
+- Web 后端限制：无 IME 预编辑；单页建议单窗口；全屏需用户手势（本轮已支持真实 canvas 全屏与退出恢复显示，待人工手势确认）；`Minimize/Maximize` no-op、无 `Moved`；触摸压力恒 0；未支持 `-pthread` 构建；浏览器端 WebGPU 未接入（`CaeliverseRHI` 在 Emscripten 下跳过；本轮需求未包含 WebGPU）；其余第三方库未适配 Emscripten（`CAELIVERSE_BUILD_THIRDPARTY` 默认 OFF，仅 FreeType 在需要软件渲染时按需单独构建）。
 - Android：`platform/android/` Gradle 工程与 APK 外壳尚未创建；IME/软键盘（`InputConnection`）桥接未实现。
 - 非 Win32 平台 IME：全部暂缓（仅普通键盘文本）；X11 触摸 (XInput2) 未接入；Wayland 的 text-input / fractional-scale / xdg-decoration 未实现。
 - IME（Win32）：仅验证了消息路径与上屏路径；真实中文输入法组合、候选窗跟随光标未验证/未实现；TSF 替代 IMM32 未做。
@@ -164,20 +185,14 @@
 - RHI：`CaeliverseRHI` 目前只有 WebGPU 设备 / 交换链 / 单色清屏帧循环；纹理、缓冲、采样器、管线、绑定组、绘制命令、帧内自定义 render pass、MSAA、设备丢失处理均未实现。macOS/iOS WebGPU surface 缺 `CAMetalLayer` 适配层，Android/iOS 下模块未构建，Linux X11/Wayland 与 Android 的 surface 分支未编译验证。
 - 2D 绘制层（GPUI 概念、retained + 脏矩形、FreeType、插值算法）尚未开始；FreeType 已作为子模块与 `Caeliverse::Freetype` 目标就绪，目前只被软件渲染场景/测试使用。
 
-### 下次修改计划（2026-12-19 用户实测 Web Demo 反馈，待修复；下次必须改掉）
+### Web 窗口问题修复状态（2026-12-19）
 
-> 详细原因分析与处理建议见 `docs/Question.md` §5。
-
-1. **WebGPU 导出到 Web 不可用**：Emscripten 下 `CAELIVERSE_BUILD_RHI` 默认 OFF 且 `CaeliverseRHI` 遇 `EMSCRIPTEN` 跳过；需评估/接入浏览器 WebGPU（`navigator.gpu` / `-sUSE_WEBGPU` / wgpu-native 是否有 wasm 目标）并补 Web surface 适配，使 Web 构建与导出可用。
-2. **去掉 emcc 默认 HTML 外壳 UI**：当前产物使用默认 `shell.html`（logo、`#status`、`#controls` 的 Resize canvas/锁鼠标/Fullscreen、`<textarea id="output">`、`emscripten_border`）；下次提供自定义最小 `--shell-file`，只保留 canvas 与必要加载脚本。
-3. **缩放完全不对**：逻辑尺寸 / CSS 尺寸 / 帧缓冲 / `devicePixelRatio` 映射有误，未监听 DPR 变化，指针坐标未按比例换算；需统一映射并上报 `ScaleChanged`/`Resized`。
-4. **全屏黑屏、退出全屏后原画面丢失**：`CaeliverseWebSetCanvasFullscreenSize` 改 CSS 尺寸后再 `SyncMetrics` 改 canvas 像素尺寸会清空画布，且没有立即重绘；需全屏切换后同步尺寸并重绘。
-5. **resize 完全没用**：canvas 初始 CSS 尺寸固定，浏览器窗口 resize 不会改变 canvas 尺寸，`ResizeCallback` 仅读指标；需让 Web 画布自适应（`ResizeObserver` 等）并联动 `Resized`、帧缓冲重建与重绘。
+用户反馈的 Web 窗口问题（去掉 emcc 默认模板窗口/工具条、视口缩放与 DPR 映射、全屏与退出全屏显示、浏览器 resize 无效）已在 §1.12 全部修复；`ctest --preset web`（14 用例 / 540 断言）通过，并用无头 Edge 截图与 CDP 动态视口/DPR/全屏验证。
+WebGPU 导出到 Web **不在本次范围**（用户澄清未要求接入 WebGPU）：`CaeliverseRHI` 仍仅桌面 wgpu-native，Web 构建 `CAELIVERSE_BUILD_RHI` 默认 OFF、`CaeliverseRHI/CMakeLists.txt` 在 `EMSCRIPTEN` 下跳过。
 
 ## 4. 建议的下一步
 
-0. **优先修复 2026-12-19 用户反馈的 Web 问题**（见 §3「下次修改计划」与 `docs/Question.md` §5）：去掉 emcc 默认 shell UI、修正缩放/DPR、全屏黑屏与退出丢画面、resize 无效、WebGPU 导出不可用。
 1. 确认 2D 绘制层方案（GPUI 概念、retained/dirty-rect、FreeType、插值算法）及其所需的 RHI 绘制接口（纹理/图集、缓冲、管线、绑定组、帧内 render pass），再在当前 `CaeliverseRHI` 上扩展。
 2. 在各自平台环境编译验证窗口后端：Linux (X11/Wayland) → macOS → 装了 NDK 的 Android → iOS，并补对应平台测试；同时补 WebGPU 的 macOS/iOS `CAMetalLayer` 适配层与 Android/iOS wgpu-native 打包。
-3. 再按需补非 Win32 平台 IME，以及 Web 端的浏览器 WebGPU / 第三方库适配 / 多线程构建。
+3. 再按需补非 Win32 平台 IME，以及 Web 端多线程构建 / 其余第三方库适配（浏览器 WebGPU 接入不在当前需求内，如需再做另开任务）。
 4. 按“先读 `API.md` → 改代码 → 同步文档 → 构建测试”的流程继续迭代，不自动提交。

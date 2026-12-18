@@ -42,6 +42,16 @@
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+
+// Web 演示: 让 canvas 铺满浏览器视口, 浏览器窗口缩放 (以及全屏进/出) 时由后端
+// ResizeObserver 同步尺寸并上报 Resized, 主循环按新物理像素重绘。
+EM_JS(void, CaeliverseDemoFillViewport, (), {
+  var el = document.getElementById('canvas');
+  if (!el) return;
+  el.style.width = '100vw';
+  el.style.height = '100vh';
+  window.dispatchEvent(new Event('resize'));
+});
 #endif
 
 namespace {
@@ -117,12 +127,18 @@ void HandleEvent(Caeliverse::Base::Window& window, const Caeliverse::Base::Event
     }
 }
 
-// 处理当前队列中的全部事件。
-void PollAndHandle(Caeliverse::Base::Window& window) {
+// 处理当前队列中的全部事件; 返回是否需要强制重绘 (发生 Resized/ScaleChanged)。
+bool PollAndHandle(Caeliverse::Base::Window& window) {
+    bool forceRender = false;
     Caeliverse::Base::Event event;
     while (window.PollEvent(event)) {
+        if (event.type == Caeliverse::Base::EventType::Resized ||
+            event.type == Caeliverse::Base::EventType::ScaleChanged) {
+            forceRender = true;
+        }
         HandleEvent(window, event);
     }
+    return forceRender;
 }
 
 // 主循环节拍: 60 FPS; 渲染最小间隔略小于节拍, 避免时钟抖动把某一帧误判为"太早"而跳帧。
@@ -142,6 +158,7 @@ struct SoftwareDemoState {
     double presentMsTotal = 0.0;
     bool hasRendered = false;
     bool reportedError = false;
+    bool reportedPresentError = false;
 };
 
 // 按窗口当前物理像素尺寸在 CPU 上渲染一帧并呈现。
@@ -178,8 +195,12 @@ void RenderSoftwareFrame(SoftwareDemoState& state, bool force = false) {
     }
 
     const auto presentStart = std::chrono::steady_clock::now();
-    // 其他平台的呈现尚未接入时返回 false, 示例仍继续运行 CPU 场景计时。
-    (void)PresentSoftwareScene(window, state.frame.data(), width, height);
+    // 呈现失败 (例如画布后备尺寸与帧不一致) 只提示一次, 不静默吞掉。
+    if (!PresentSoftwareScene(window, state.frame.data(), width, height) && !state.reportedPresentError) {
+        state.reportedPresentError = true;
+        std::fprintf(stderr, "software scene present failed (%dx%d)\n", width, height);
+        std::fflush(stderr);
+    }
     const auto presentEnd = std::chrono::steady_clock::now();
 
     state.lastRender = now;
@@ -205,9 +226,9 @@ void RenderSoftwareFrame(SoftwareDemoState& state, bool force = false) {
 // 处理事件并刷新软件画面; 返回窗口是否仍应继续运行。
 bool Tick(SoftwareDemoState& state) {
     Caeliverse::Base::Window& window = *state.window;
-    PollAndHandle(window);
+    const bool forceRender = PollAndHandle(window);
     if (!window.IsOpen() || window.ShouldClose()) return false;
-    RenderSoftwareFrame(state, false);
+    RenderSoftwareFrame(state, forceRender);
     return true;
 }
 
@@ -319,6 +340,11 @@ int main() {
         return 1;
     }
     Window window = std::move(*created);
+
+#ifdef __EMSCRIPTEN__
+    // Web 演示的 canvas 跟随浏览器视口; 在窗口创建 (含后端初始尺寸设置) 之后应用。
+    CaeliverseDemoFillViewport();
+#endif
 
     // 后续渲染层 (RHI) / OpenGL / Vulkan / WebGPU 都从这里拿原生句柄
     const NativeWindowHandle native = window.NativeHandle();

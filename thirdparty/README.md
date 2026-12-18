@@ -1,6 +1,6 @@
 # thirdparty 第三方依赖
 
-本目录以 **git submodule** 引入引擎用到的第三方库，统一固定在各自的稳定 release tag（浅克隆），由根目录的 `thirdparty/CMakeLists.txt` 接入构建。子模块目录内不做任何修改，所有构建选项都在 `thirdparty/CMakeLists.txt` 中设置。**唯一的例外是 WebGPU 实现 wgpu-native**：它有意不放在本目录、也不作为 submodule，见 §5。
+本目录以 **git submodule** 引入引擎用到的第三方库，统一固定在各自的稳定 release tag（浅克隆），由 `thirdparty/CMakeLists.txt` 接入构建。子模块目录内不做任何修改，所有构建选项都在 `thirdparty/CMakeLists.txt` 中设置。
 
 ## 1. 依赖清单
 
@@ -48,30 +48,3 @@ target_link_libraries(CaeliverseBase PRIVATE
 - **asio**：上游仓库没有 CMake，此处手写 `INTERFACE` target：`ASIO_STANDALONE`、`asio/include`、`Threads::Threads`，Windows 下额外链接 `ws2_32` 与 `mswsock`。
 - **quill / doctest / glaze**：使用上游 CMake，关闭安装、自带测试、示例与基准；doctest 保留 `doctest_with_main` 静态库（`Caeliverse::DoctestMain`，定义 `DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN`），已被 Win32 / RHI / Web 三套测试实际采用（Web 无异常模式下改用 `DOCTEST_CONFIG_IMPLEMENT` 自定义 `main`）。
 - **freetype**：接入逻辑集中在 `cmake/CaeliverseFreetype.cmake`（被 `thirdparty/CMakeLists.txt` 与 `CaeliverseBase/CMakeLists.txt` 共用，目标 `Caeliverse::Freetype` 已存在时直接返回避免重复 `add_subdirectory`）。只保留核心 TTF/OTF 光栅化：`FT_DISABLE_ZLIB=ON`（使用内置 zlib，不引入系统/子模块 zlib）、`FT_DISABLE_BZIP2=ON`、`FT_DISABLE_PNG=ON`、`FT_DISABLE_HARFBUZZ=ON`、`FT_DISABLE_BROTLI=ON`、`SKIP_INSTALL_ALL=ON`。字体资源为 `CaeliverseBase/assets/LiberationSansBold.ttf`（SIL OFL 1.1）。
-
-## 4. 拉取与更新
-
-`.gitmodules` 记录了 `shallow = true`（含 `freetype`），各子模块由 gitlink 固定到具体 commit。当前共 10 个子模块；`freetype/` 在 tag `VER-2-14-3`（commit `0a0221a`）。
-
-```bash
-# 首次克隆（二选一）
-git clone --recurse-submodules --shallow-submodules git@github.com:ST-Trace/Caeliverse.git
-# 已有仓库
-git submodule update --init --depth 1
-
-# 查看各子模块当前 commit / 标签
-git submodule status
-```
-
-升级某个库时，在对应子模块内检出目标 tag 并提交根仓库的 gitlink，同时更新本文件与 `docs/Current.md`：
-
-```bash
-git -C thirdparty/quill fetch --depth 1 origin tag v14.1.0
-git -C thirdparty/quill checkout v14.1.0
-```
-
-子模块 URL 统一使用 HTTPS，便于无 SSH 配置的环境拉取公开依赖。
-
-## 5. 不作为 submodule 的依赖
-
-- **wgpu-native（WebGPU）**：有意不放在 `thirdparty/`，也不作为 git submodule / FetchContent 子项目引入；仓库只用 `cmake/FindWGPUNative.cmake` 固定版本 `v29.0.1.1` 与各平台 SHA256。配置时优先使用 `WGPUNative_ROOT`（CMake 变量或环境变量），否则下载官方预编译 zip 并解压到 `build/<preset>/_deps/wgpu-native/`，只链接动态库并把运行库复制到可执行文件旁。接入细节与平台支持见 `CaeliverseRHI/API.md` §1.1。
